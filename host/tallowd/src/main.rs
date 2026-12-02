@@ -6,6 +6,7 @@
 #[cfg_attr(not(test), allow(dead_code))]
 mod cams;
 mod cluster;
+mod cync_provision;
 mod decode;
 mod gatt;
 mod identity;
@@ -60,6 +61,13 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Some("cync") => match cync_provision::command(&argv[1..]) {
+            Ok(code) => std::process::exit(code),
+            Err(err) => {
+                eprintln!("tallowd cync: {err:#}");
+                std::process::exit(1);
+            }
+        },
         Some("ota") => match ota::command(&argv[1..]) {
             Ok(code) => std::process::exit(code),
             Err(err) => {
@@ -69,7 +77,7 @@ fn main() {
         },
         Some(other) => {
             eprintln!(
-                "tallowd: unknown command {other}. The commands are: tallowd panel, tallowd run, tallowd gatt, tallowd ota"
+                "tallowd: unknown command {other}. The commands are: tallowd panel, tallowd run, tallowd gatt, tallowd ota, tallowd cync"
             );
             std::process::exit(2);
         }

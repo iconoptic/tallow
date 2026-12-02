@@ -6,7 +6,7 @@
 <title>__CAMS_TITLE__</title>
 <link rel="stylesheet" href="/panel.css">
 </head>
-<body>
+<body data-place="__CAM_PLACE__">
 <main class="wide">
   <a class="back" href="/">&larr; tallow</a>
   <h1>__CAMS_TITLE__</h1>
@@ -155,7 +155,12 @@ function addTile(cam) {
   paint(tile);
 }
 
+function onThisPage(cam) {
+  return (cam.place || "") === document.body.dataset.place;
+}
+
 function sync(cams) {
+  cams = cams.filter(onThisPage);
   const ids = new Set(cams.map((cam) => cam.id));
   for (const [id, tile] of tiles) {
     if (ids.has(id)) continue;

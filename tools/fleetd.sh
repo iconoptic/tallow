@@ -94,7 +94,8 @@ with open(catalog, encoding="utf-8") as handle:
         if name not in rows:
             sys.exit(f"{name} is not in boards.tsv")
         chip, path, mac = rows[name]
-        got = (obj["chip"], obj["usb_path"], obj["wifi_mac"].lower())
+        # A yielded chip (cam-yield) has no chip or usb_path, and boards.tsv leaves both empty.
+        got = (obj.get("chip", ""), obj.get("usb_path", ""), obj["wifi_mac"].lower())
         if got != (chip, path, mac):
             sys.exit(f"{name} disagrees with boards.tsv")
 missing = sorted(set(rows) - set(seen))

@@ -89,6 +89,16 @@ impl Status {
         })
     }
 
+    /// The port the map writer has open, when it has one.
+    pub fn port(&self) -> Option<String> {
+        self.lock().port.clone()
+    }
+
+    /// The same word `document` puts in `state`.
+    pub fn code(&self) -> &'static str {
+        self.lock().state.code()
+    }
+
     fn set(&self, state: State, port: Option<&Path>) {
         let mut snapshot = self.lock();
         snapshot.state = state;

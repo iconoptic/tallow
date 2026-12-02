@@ -1,0 +1,17 @@
+# Pushes now-playing JSON to the desk unit. The token stays in
+# data/desk/config.json (mode 0600). Nothing secret is on this command line
+# or in Environment=. A 401 does not exit: Restart= would otherwise push the
+# same token again.
+[Unit]
+Description=tallow desk status bridge
+After=bluetooth.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/tallow
+ExecStart=%h/Projects/tallow/.venv/bin/python %h/Projects/tallow/tools/desk_status.py run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -8,9 +8,10 @@ publish = false
 aes = "0.8"
 bluer = { version = "0.17.4", default-features = false, features = ["bluetoothd"] }
 anyhow = "1"
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 chrono = { version = "0.4", features = ["clock"] }
 hmac = "0.12"
+libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json = "1.0.154"
@@ -21,7 +22,12 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
 tallow-govee = { path = "../tallow-govee", features = ["ble"] }
+tallow-cync = { path = "../tallow-cync" }
+tallow-ptouch = { path = "../tallow-ptouch" }
+nusb = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
 tallow-mesh-core = { path = "../../firmware/mesh/core" }
+portable-pty = "0.9.0"
 
 [dev-dependencies]
 ed25519-compact = { version = "2", default-features = false, features = ["opt_size"] }

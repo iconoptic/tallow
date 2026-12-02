@@ -465,6 +465,9 @@ fn checkpoint_truncate(conn: &Connection) -> anyhow::Result<()> {
 pub fn picture(db: Option<&Path>, from_ms: i64, to_ms: i64) -> anyhow::Result<Value> {
     let layout = db.map(|path| read_layout(&path.with_file_name("layout.json")));
     let rooms = db.map(|path| read_rooms(&path.with_file_name("rooms.toml")));
+    let firmware = db
+        .map(|path| read_firmware(&path_of_map(path)))
+        .unwrap_or_default();
     let links = db
         .map(|path| read_links(&path_of_map(path)))
         .unwrap_or_default();
@@ -575,14 +578,20 @@ pub fn picture(db: Option<&Path>, from_ms: i64, to_ms: i64) -> anyhow::Result<Va
         .map(|id| {
             let point = layout.get(id);
             let link = links.get(id);
-            json!({
+            let mut node = json!({
                 "id": id,
                 "label": rooms.get(id).unwrap_or(id),
                 "x": point.map(|point| point.0),
                 "y": point.map(|point| point.1),
                 "parent": link.map(|(parent, _)| parent),
                 "parent_rssi": link.map(|(_, rssi)| rssi),
-            })
+            });
+            if let Some((product, running, floor)) = firmware.get(id) {
+                node["product"] = json!(product);
+                node["running"] = json!(running);
+                node["floor"] = json!(floor);
+            }
+            node
         })
         .collect();
     let edge_list: Vec<Value> = edges
@@ -1090,6 +1099,39 @@ fn path_of_map(db: &Path) -> PathBuf {
         return named;
     }
     db.with_file_name("mesh-map.json")
+}
+
+/// Product, running version, and floor for nodes that reported all three.
+fn read_firmware(path: &Path) -> BTreeMap<String, (u64, u64, u64)> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return BTreeMap::new();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return BTreeMap::new();
+    };
+    let Some(nodes) = value.get("nodes").and_then(Value::as_object) else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for (id, row) in nodes {
+        let Some(product) = row.get("product").and_then(Value::as_u64) else {
+            continue;
+        };
+        let Some(running) = row.get("running").and_then(Value::as_u64) else {
+            continue;
+        };
+        let Some(floor) = row.get("floor").and_then(Value::as_u64) else {
+            continue;
+        };
+        if product > u64::from(u8::MAX)
+            || running > u64::from(u32::MAX)
+            || floor > u64::from(u32::MAX)
+        {
+            continue;
+        }
+        out.insert(id.to_ascii_lowercase(), (product, running, floor));
+    }
+    out
 }
 
 /// Every node id in the live map. A leaf with no sighting is still drawn.
@@ -1741,6 +1783,28 @@ mod tests {
             .find(|node| node["id"] == "aaaaaaaa")
             .unwrap();
         assert_eq!(node["x"], 0.25);
+        assert!(node.get("running").is_none());
+        fs::write(
+            db.with_file_name("map.json"),
+            r#"{"nodes":{"aaaaaaaa":{"product":1,"running":4,"floor":2},"BBBBBBBB":{"product":1}}}"#,
+        )
+        .unwrap();
+        let reported = picture(Some(&db), from, to).unwrap();
+        let node = reported["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["id"] == "aaaaaaaa")
+            .unwrap();
+        assert_eq!(node["running"], json!(4));
+        assert_eq!(node["floor"], json!(2));
+        let quiet = reported["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["id"] == "bbbbbbbb")
+            .unwrap();
+        assert!(quiet.get("running").is_none());
         assert!(store_layout(
             &db.with_file_name("layout.json"),
             &serde_json::from_str(r#"{"nodes":{"aaaaaaaa":{"x":2,"y":0}}}"#).unwrap(),

@@ -6,14 +6,22 @@
 //! or the BLE link: `session.rs` holds the rules, and `bluez.rs` is the BlueZ transport.
 
 mod access;
+mod agent_tui;
 mod bluez;
+mod cync;
+mod cync_cloud;
+mod labels;
 mod light;
 mod mesh_host;
 mod mesh_map;
+mod ota;
 mod pages;
 mod routes;
+mod sdr;
 mod session;
 mod setup;
+mod slicer;
+mod soundbar;
 
 #[cfg(test)]
 mod tests;
@@ -52,8 +60,24 @@ pub struct Panel {
     hubs: Hubs,
     /// Where the mesh map is read from. Set by `with_map`; a panel without one has no map.
     map_path: Option<PathBuf>,
+    /// The signed-image update behind `/ota`. Set with the map, since it reads that file.
+    ota: Option<ota::Update>,
     /// What the mesh host supervisor is doing. `None` when the panel does not run one.
     mesh_host: Option<Arc<mesh_host::Status>>,
+    /// The one Hermes terminal. A new browser socket replaces the previous one.
+    agent: agent_tui::AgentSession,
+    agent_logs: agent_tui::AgentSession,
+    agent_stats: agent_tui::StatsPool,
+    /// STL slicing for `/slice`. A panel without one answers 404 there.
+    slicer: Option<Arc<slicer::Slicer>>,
+    /// The RTL-SDR on hermes-1 for `/sdr`. `None` when `~/.config/tallow/sdr` is not set up.
+    sdr: Option<Arc<sdr::SdrLink>>,
+    /// The Flexus Core 100 link for `/soundbar`. `None` in tests that do not set one.
+    soundbar: Option<Arc<soundbar::Soundbar>>,
+    /// The Cync bulb for `/cync`. `None` in a preview and in tests that do not set one.
+    cync: Option<Arc<cync::Cync>>,
+    /// The PT-D600 for `/labels`. `None` in a preview and in tests that do not set one.
+    labels: Option<Arc<labels::Labels>>,
 }
 
 impl Panel {
@@ -79,13 +103,53 @@ impl Panel {
             cams_path,
             hubs,
             map_path: None,
+            ota: None,
             mesh_host: None,
+            agent: agent_tui::AgentSession::new(),
+            agent_logs: agent_tui::AgentSession::running(agent_tui::logs_command()),
+            agent_stats: agent_tui::StatsPool::running(agent_tui::stats_command()),
+            slicer: None,
+            sdr: None,
+            soundbar: None,
+            cync: None,
+            labels: None,
         }
     }
 
     /// The file the `/devices` page reads the mesh map from.
     pub fn with_map(mut self, map_path: PathBuf) -> Self {
+        self.ota = Some(ota::Update::new(map_path.clone()));
         self.map_path = Some(map_path);
+        self
+    }
+
+    /// The slicer behind `/slice`.
+    pub fn with_slicer(mut self, slicer: slicer::Slicer) -> Self {
+        self.slicer = Some(Arc::new(slicer));
+        self
+    }
+
+    /// The hermes-1 radio behind `/sdr`, when its link is set up.
+    pub fn with_sdr(mut self, link: Option<sdr::SdrLink>) -> Self {
+        self.sdr = link.map(Arc::new);
+        self
+    }
+
+    /// The Flexus link behind `/soundbar`.
+    pub fn with_soundbar(mut self, soundbar: soundbar::Soundbar) -> Self {
+        self.soundbar = Some(Arc::new(soundbar));
+        self
+    }
+
+    /// The Cync bulb behind `/cync`. A preview does not set one.
+    pub fn with_cync(mut self, cync: cync::Cync) -> Self {
+        self.cync = Some(Arc::new(cync));
+        self
+    }
+
+    /// The PT-D600 behind `/labels`. A preview does not set one.
+    pub fn with_labels(mut self, labels: labels::Labels) -> Self {
+        self.labels = Some(Arc::new(labels));
         self
     }
 
@@ -285,7 +349,19 @@ fn start(args: Args) -> Result<(), String> {
         Book::new(Some(cams_path), Vec::new()),
         Hubs::new(Tuning::default()),
     )
-    .with_map(map_path);
+    .with_map(map_path)
+    .with_slicer(slicer::Slicer::standard(&root, &data_dir))
+    .with_soundbar(soundbar::Soundbar::standard(&root))
+    .with_sdr(if args.preview {
+        None
+    } else {
+        sdr::SdrLink::standard()
+    });
+    // A preview never reads secrets/, and the allow list lives there.
+    if !args.preview {
+        panel = panel.with_cync(cync::Cync::standard(&root));
+        panel = panel.with_labels(labels::Labels::standard());
+    }
     if let Some((_, status)) = &mesh {
         panel = panel.with_mesh_host(status.clone());
     }

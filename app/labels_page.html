@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Labels</title>
+<link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+<main>
+  <a class="back" href="/">&larr; tallow</a>
+  <h1>Labels</h1>
+  <p class="note">Brother PT-D600, USB 04f9:2074, on this host. It is not on the isolated network. This page is the only path from the house LAN. A print is one raster and a full cut.</p>
+  <p id="error" class="err"></p>
+  <p id="status" class="note">Reading the cassette.</p>
+
+  <section>
+    <h2>Text</h2>
+    <label for="text">One line</label>
+    <input id="text" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+  </section>
+
+  <section>
+    <h2>Picture</h2>
+    <label for="png">PNG, height across the tape</label>
+    <input id="png" type="file" accept="image/png">
+  </section>
+
+  <section>
+    <h2>Print</h2>
+    <label><input id="high" type="checkbox"> High resolution, 180 by 360</label>
+    <label for="copies">Copies, each one cut</label>
+    <input id="copies" type="number" min="1" max="5" value="1">
+    <div class="bar">
+      <button type="button" id="print">Print</button>
+    </div>
+  </section>
+</main>
+<script>
+const errorEl = document.getElementById("error");
+const statusEl = document.getElementById("status");
+const textEl = document.getElementById("text");
+const pngEl = document.getElementById("png");
+const highEl = document.getElementById("high");
+const copiesEl = document.getElementById("copies");
+const printEl = document.getElementById("print");
+
+let busy = false;
+
+function show(data) {
+  const kind = data.media_type || "tape";
+  const width = data.media_width_mm == null ? "—" : data.media_width_mm + " mm";
+  if (data.error) {
+    errorEl.textContent = data.error_name || ("printer error " + data.error);
+    statusEl.textContent = width + " " + kind + ". Nothing will be sent until the printer is clear.";
+  } else {
+    errorEl.textContent = "";
+    statusEl.textContent = width + " " + kind + ".";
+  }
+}
+
+async function load() {
+  const response = await fetch("/api/labels", { cache: "no-store" });
+  if (response.status === 401) {
+    location.href = "/login";
+    return;
+  }
+  const data = await response.json();
+  if (!response.ok) {
+    errorEl.textContent = data.detail || "The printer did not answer.";
+    statusEl.textContent = "";
+    return;
+  }
+  show(data);
+}
+
+function fileData(file) {
+  return new Promise(function (resolve, reject) {
+    const reader = new FileReader();
+    reader.onload = function () {
+      const text = String(reader.result || "");
+      const comma = text.indexOf(",");
+      resolve(comma >= 0 ? text.slice(comma + 1) : text);
+    };
+    reader.onerror = function () { reject(reader.error); };
+    reader.readAsDataURL(file);
+  });
+}
+
+printEl.addEventListener("click", async function () {
+  if (busy) return;
+  const copies = Number(copiesEl.value);
+  if (!Number.isInteger(copies) || copies < 1 || copies > 5) {
+    errorEl.textContent = "Copies is 1 to 5.";
+    return;
+  }
+  const body = {
+    high_resolution: highEl.checked,
+    copies: copies
+  };
+  const file = pngEl.files && pngEl.files[0];
+  if (file) {
+    body.png = await fileData(file);
+  } else {
+    body.text = textEl.value;
+  }
+  busy = true;
+  printEl.disabled = true;
+  try {
+    const response = await fetch("/api/labels", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    if (response.status === 401) {
+      location.href = "/login";
+      return;
+    }
+    const data = await response.json();
+    if (!response.ok) {
+      errorEl.textContent = data.detail || "The print was refused.";
+      return;
+    }
+    show(data);
+    statusEl.textContent = statusEl.textContent + " Sent " + data.copies + ".";
+  } catch (error) {
+    errorEl.textContent = "The print did not finish.";
+  } finally {
+    busy = false;
+    printEl.disabled = false;
+  }
+});
+
+load();
+</script>
+</body>
+</html>

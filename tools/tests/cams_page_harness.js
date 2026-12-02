@@ -41,6 +41,7 @@ ids.empty.hidden = true;
 const docListeners = {};
 const document = {
   hidden: false,
+  body: { dataset: { place: "" } },
   getElementById: (id) => ids[id],
   createElement: element,
   addEventListener: (type, fn) => (docListeners[type] ||= []).push(fn),
@@ -203,6 +204,42 @@ const stateOf = (box) => box.children[0].children[0].children[1].children[1].tex
   check("no cams shows how to add one", () => {
     assert.equal(ids.cams.children.length, 0);
     assert.equal(ids.empty.hidden, false);
+  });
+
+  answers = {
+    list: {
+      cams: [
+        { id: "toby-cam-1", name: "Cam 1" },
+        { id: "yard", name: "Yard", place: "exterior" },
+        { id: "printer-cam-0", name: "Bench", place: "printer" },
+      ],
+      error: null,
+    },
+    status: {
+      "toby-cam-1": { online: true, viewers: 0 },
+      yard: { online: true, viewers: 0 },
+      "printer-cam-0": { online: true, viewers: 0 },
+    },
+  };
+  await intervals.find((i) => i.ms === 20000).fn();
+  await settle();
+  check("the cameras page leaves an exterior and a printer cam off", () => {
+    assert.equal(ids.cams.children.length, 1);
+    assert.equal(tile().children[0].children[0].children[0].textContent, "Cam 1");
+  });
+  document.body.dataset.place = "exterior";
+  await intervals.find((i) => i.ms === 20000).fn();
+  await settle();
+  check("the exterior page shows only an exterior cam", () => {
+    assert.equal(ids.cams.children.length, 1);
+    assert.equal(tile().children[0].children[0].children[0].textContent, "Yard");
+  });
+  document.body.dataset.place = "printer";
+  await intervals.find((i) => i.ms === 20000).fn();
+  await settle();
+  check("the printer page shows only a printer cam", () => {
+    assert.equal(ids.cams.children.length, 1);
+    assert.equal(tile().children[0].children[0].children[0].textContent, "Bench");
   });
   process.exit(0);
 })().catch((error) => { console.error(error.message); process.exit(1); });

@@ -12,6 +12,7 @@ references/protocols-wifi/tinytuya https://github.com/jasonacox/tinytuya.git 3c0
 references/protocols-wifi/python-kasa https://github.com/python-kasa/python-kasa.git bd4826f1b3339e535b08b567b5d17b93a10858e3
 references/protocols-wifi/flux_led https://github.com/Danielhiversen/flux_led.git cea6348fc6769bf41c91403289b2690089adbec2
 references/protocols-wifi/govee2mqtt https://github.com/wez/govee2mqtt.git 6f5a8449ca63da8bdc7cc696288a993681ff2a69
+references/protocols-wifi/cync-lan https://github.com/Proxy-alt/cync-lan.git 983fec4eeeca42fab15cf0cf8b07c8355bb744f2
 references/firmware-liberation/tuya-cloudcutter https://github.com/tuya-cloudcutter/tuya-cloudcutter.git b5712802c4cc0668a8db8434b7fef94bda8d40e5
 references/firmware-liberation/OpenBK7231T_App https://github.com/openshwprojects/OpenBK7231T_App.git 0d7dd8b31c7d1c3e65e50562ab0e0ec7272c1840
 references/re-tooling/rea https://github.com/morluto/rea.git 40b9c03f996270e944ff07cafb63be15ce903708
@@ -22,3 +23,5 @@ references/rust/bluer https://github.com/bluez/bluer.git 57ec704503417a6476bca5d
 references/presence/ESPresense https://github.com/ESPresense/ESPresense.git 953f3b4a6b887f06ab039c6c01116fc7ee3b2379
 references/presence/bermuda https://github.com/agittins/bermuda.git cd46d17e8469b9a761ebdb49ce3b33da51b0b1f6
 references/presence/irk-capture https://github.com/DerekSeaman/irk-capture.git 109413e31282ea1845e33a2fc68a62a0c0f02b11
+references/sdr/webrtlsdr https://github.com/jtarrio/webrtlsdr.git 9b3f5872750fa119bddd07a2bd4984b4b6716a4c
+references/sdr/radioreceiver https://github.com/jtarrio/radioreceiver.git d1024aec4b65f797f1383258a9496b5119910b82

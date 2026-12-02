@@ -122,7 +122,7 @@ class BoardMac(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr[-400:])
             self.assertEqual(result.stdout.strip(), "20:9b:a9:97:9f:28")
-            self.assertIn("node-1", result.stderr)
+            self.assertIn("MAC 20:9b:a9:97:9f:28: node-1, map 289f97a9.", result.stderr)
             self.assertNotIn(", not ", result.stderr)
             self.assertIn("node-1\t20:9b:a9:97:9f:28\tesp32\t12", boards.read_text())
             self.assertIn('"usb_path":""', catalog.read_text().splitlines()[0])
@@ -144,7 +144,16 @@ class BoardMac(unittest.TestCase):
                 f'CATALOG="{catalog}"\nBOARDS="{boards}"\nconfirm_port_mac /dev/null esp32s3', env=env
             )
             self.assertEqual(result.returncode, 0, result.stderr[-400:])
-            self.assertIn("toby-cam-0", result.stderr)
+            self.assertIn("MAC 44:bd:8d:7a:50:cc: toby-cam-0, map cc507a8d.", result.stderr)
+
+    def test_a_known_board_prints_its_map_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            catalog, boards, env = fake_tree(Path(tmp), "ESP32", "70:4B:CA:04:21:64")
+            result = shell(
+                f'CATALOG="{catalog}"\nBOARDS="{boards}"\nconfirm_port_mac /dev/null esp32', env=env
+            )
+            self.assertEqual(result.returncode, 0, result.stderr[-400:])
+            self.assertIn("MAC 70:4b:ca:04:21:64: node-0, map 642104ca.", result.stderr)
 
     def test_the_bluetooth_address_is_the_base_plus_two(self) -> None:
         result = shell("bt_mac 70:4b:ca:04:21:64")
@@ -368,6 +377,74 @@ class ReservationAndTraps(unittest.TestCase):
             )
             self.assertIn("FIRST", result.stdout)
             self.assertFalse(pause.exists(), result.stderr[-400:])
+
+
+class YieldGuard(unittest.TestCase):
+    def env_for(self, tmp: Path, serial: str) -> tuple[Path, dict[str, str]]:
+        fake = tmp / "bin"
+        fake.mkdir()
+        marker = tmp / "opened"
+        (fake / "podman").write_text(f"#!/bin/sh\ntouch {marker}\nexit 99\n")
+        (fake / "udevadm").write_text(f"#!/bin/sh\nprintf '%s\\n' 'ID_SERIAL_SHORT={serial}'\n")
+        for name in ("podman", "udevadm"):
+            (fake / name).chmod(0o755)
+        env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+        return marker, env
+
+    def test_cam_flash_refuses_a_yielded_mac_before_a_tool_opens_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker, env = self.env_for(root, "44:BD:8D:7C:20:C4")
+            catalog = root / "devices.jsonl"
+            catalog.write_text(
+                '{"type":"external","name":"toby-cam-3","external":true,'
+                '"flash_ok":false,"wifi_mac":"44:bd:8d:7c:20:c4"}\n'
+            )
+            result = shell(f"CATALOG='{catalog}'\nrefuse_yielded_cam /dev/null\n", env=env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("yielded", result.stderr)
+            self.assertFalse(marker.exists())
+
+    def test_another_serial_is_left_for_cam_flash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _marker, env = self.env_for(root, "44:bd:8d:7a:51:60")
+            catalog = root / "devices.jsonl"
+            catalog.write_text(
+                '{"type":"external","name":"toby-cam-3","external":true,'
+                '"flash_ok":false,"wifi_mac":"44:bd:8d:7c:20:c4"}\n'
+            )
+            result = shell(f"CATALOG='{catalog}'\nrefuse_yielded_cam /dev/null\n", env=env)
+            self.assertEqual(result.returncode, 0, result.stderr[-400:])
+
+    def test_idf_s3_mounts_no_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "crate"
+            src.mkdir()
+            (src / "Cargo.toml").write_text("[package]\nname = 'x'\nversion = '0.0.0'\n")
+            recorded = root / "podman-args"
+            fake = root / "bin"
+            fake.mkdir()
+            (fake / "podman").write_text(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + repr(str(recorded)) + "\nexit 0\n"
+            )
+            (fake / "podman").chmod(0o755)
+            env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+            result = shell(f"idf_s3 '{src}' cargo build --release\n", env=env)
+            self.assertEqual(result.returncode, 0, result.stderr[-500:])
+            text = recorded.read_text()
+            for secret in (
+                "secrets.yaml",
+                "mesh.key",
+                "ota.pub",
+                "ota.key",
+                "/run/mesh-key",
+                "/run/ota.pub",
+            ):
+                self.assertNotIn(secret, text)
+            self.assertIn("/cam-hal:ro", text)
+            self.assertIn(f"{src}:/src", text)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,9 @@
+[package]
+name = "tallow-cync"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Telink mesh codec for a Cync bulb: pairing, the 20-byte command, and status"
+
+[dependencies]
+aes = "0.8"

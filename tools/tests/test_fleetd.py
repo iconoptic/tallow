@@ -25,6 +25,18 @@ class Catalog(unittest.TestCase):
         result = shell(f'catalog_agrees "{CATALOG}" "{BOARDS}"')
         self.assertEqual(result.returncode, 0, result.stderr[-400:])
 
+    def test_a_yielded_chip_with_no_chip_or_path_agrees_with_its_empty_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            boards = Path(tmp) / "boards.tsv"
+            catalog = Path(tmp) / "devices.jsonl"
+            boards.write_text("yielded-58c0\t44:bd:8d:ed:58:c0\t\t\tyielded.\n")
+            catalog.write_text(
+                '{"type":"external","name":"yielded-58c0","push_ok":false,'
+                '"flash_ok":false,"wifi_mac":"44:bd:8d:ed:58:c0","external":true}\n'
+            )
+            result = shell(f'catalog_agrees "{catalog}" "{boards}"')
+            self.assertEqual(result.returncode, 0, result.stderr[-400:])
+
     def test_push_stays_closed(self) -> None:
         result = shell(f'catalog_push_closed "{CATALOG}"')
         self.assertEqual(result.returncode, 0, result.stderr[-400:])
@@ -94,6 +106,11 @@ class Decide(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), "wait")
         result = shell("fleet_decide esp32s3-cam /dev/ttyUSB1 0 0 1 1")
         self.assertEqual(result.stdout.strip(), "wait")
+
+    def test_an_external_board_is_refused(self) -> None:
+        result = shell("fleet_decide external /dev/ttyACM1 0 1 1 0")
+        self.assertEqual(result.returncode, 0, result.stderr[-400:])
+        self.assertEqual(result.stdout.strip(), "refuse")
 
 
 class Plan(unittest.TestCase):

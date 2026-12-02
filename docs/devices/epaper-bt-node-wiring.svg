@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 744" width="960" height="744" role="img" aria-labelledby="t d" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+<title id="t">Desk unit wiring: XIAO ESP32-S3 to a 1.54 inch e-paper module</title>
+<desc id="d">Eight straight wires, 4-wire SPI. 3V3 to VCC, GND to GND, D10 to DIN, D8 to CLK, D1 to CS, D5 to DC, D4 to RST, and BUSY on D3 back to the XIAO. The pin map is unverified.</desc>
+<defs>
+<marker id="ar0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#c0392b"/></marker>
+<marker id="ar1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#2b2b2b"/></marker>
+<marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#1f6fd0"/></marker>
+<marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#d97a00"/></marker>
+<marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#2e8b57"/></marker>
+<marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#7b4bb7"/></marker>
+<marker id="ar6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#0f8b8d"/></marker>
+<marker id="ar7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#c2417c"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="959" height="743" rx="14" fill="#ffffff" stroke="#d6d2c8"/>
+<text x="40" y="52" font-size="24" font-weight="700" fill="#1b1b1b">Desk unit wiring</text>
+<text x="40" y="78" font-size="14" fill="#555">XIAO ESP32-S3 to the 1.54&#8243; e-paper module. 4-wire SPI, 3.3 V logic.</text>
+<text x="40" y="98" font-size="13" fill="#777">Drawn in signal order, not board order: find each XIAO pin by the name printed on the board.</text>
+<rect x="40" y="110" width="196" height="22" rx="11" fill="#fff4d6" stroke="#e3b341"/>
+<text x="138" y="126" font-size="12" font-weight="600" fill="#7a5600" text-anchor="middle">PIN MAP UNVERIFIED (U1)</text>
+<rect x="70" y="160" width="200" height="420" rx="12" fill="#eaf0f8" stroke="#2b4a7a" stroke-width="2"/>
+<text x="170" y="190" font-size="17" font-weight="700" fill="#1d355c" text-anchor="middle">XIAO ESP32-S3</text>
+<text x="170" y="208" font-size="12" fill="#4a5f80" text-anchor="middle">Seeed Studio, USB-C</text>
+<rect x="690" y="160" width="200" height="420" rx="12" fill="#f3f1ea" stroke="#5a5546" stroke-width="2"/>
+<text x="790" y="190" font-size="17" font-weight="700" fill="#2f2c22" text-anchor="middle">1.54&#8243; e-paper</text>
+<text x="790" y="208" font-size="12" fill="#6b6654" text-anchor="middle">LAFVIN, 200&#215;200, 8-pin header</text>
+<text x="252" y="231" font-size="15" font-weight="700" fill="#1d355c" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">3V3</text>
+<text x="708" y="231" font-size="15" font-weight="700" fill="#2f2c22" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">VCC</text>
+<line x1="270" y1="226" x2="682" y2="226" stroke="#c0392b" stroke-width="4" stroke-linecap="round" marker-end="url(#ar0)"/>
+<text x="480" y="217" font-size="13" fill="#333" text-anchor="middle">3.3 V power</text>
+<circle cx="270" cy="226" r="7" fill="#fff" stroke="#c0392b" stroke-width="3"/>
+<circle cx="690" cy="226" r="7" fill="#fff" stroke="#c0392b" stroke-width="3"/>
+<text x="252" y="275" font-size="15" font-weight="700" fill="#1d355c" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">GND</text>
+<text x="708" y="275" font-size="15" font-weight="700" fill="#2f2c22" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">GND</text>
+<line x1="270" y1="270" x2="682" y2="270" stroke="#2b2b2b" stroke-width="4" stroke-linecap="round" marker-end="url(#ar1)"/>
+<text x="480" y="261" font-size="13" fill="#333" text-anchor="middle">ground</text>
+<circle cx="270" cy="270" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="3"/>
+<circle cx="690" cy="270" r="7" fill="#fff" stroke="#2b2b2b" stroke-width="3"/>
+<text x="252" y="319" font-size="15" font-weight="700" fill="#1d355c" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">D10</text>
+<text x="208" y="319" font-size="12" fill="#6a7b98" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace">GPIO9</text>
+<text x="708" y="319" font-size="15" font-weight="700" fill="#2f2c22" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">DIN</text>
+<line x1="270" y1="314" x2="682" y2="314" stroke="#1f6fd0" stroke-width="4" stroke-linecap="round" marker-end="url(#ar2)"/>
+<text x="480" y="305" font-size="13" fill="#333" text-anchor="middle">SPI MOSI, data to the panel</text>
+<circle cx="270" cy="314" r="7" fill="#fff" stroke="#1f6fd0" stroke-width="3"/>
+<circle cx="690" cy="314" r="7" fill="#fff" stroke="#1f6fd0" stroke-width="3"/>
+<text x="252" y="363" font-size="15" font-weight="700" fill="#1d355c" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">D8</text>
+<text x="208" y="363" font-size="12" fill="#6a7b98" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace">GPIO7</text>
+<text x="708" y="363" font-size="15" font-weight="700" fill="#2f2c22" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">CLK</text>
+<line x1="270" y1="358" x2="682" y2="358" stroke="#d97a00" stroke-width="4" stroke-linecap="round" marker-end="url(#ar3)"/>
+<text x="480" y="349" font-size="13" fill="#333" text-anchor="middle">SPI SCK, clock</text>
+<circle cx="270" cy="358" r="7" fill="#fff" stroke="#d97a00" stroke-width="3"/>
+<circle cx="690" cy="358" r="7" fill="#fff" stroke="#d97a00" stroke-width="3"/>
+<text x="252" y="407" font-size="15" font-weight="700" fill="#1d355c" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">D1</text>
+<text x="208" y="407" font-size="12" fill="#6a7b98" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace">GPIO2</text>
+<text x="708" y="407" font-size="15" font-weight="700" fill="#2f2c22" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">CS</text>
+<line x1="270" y1="402" x2="682" y2="402" stroke="#2e8b57" stroke-width="4" stroke-linecap="round" marker-end="url(#ar4)"/>
+<text x="480" y="393" font-size="13" fill="#333" text-anchor="middle">chip select</text>
+<circle cx="270" cy="402" r="7" fill="#fff" stroke="#2e8b57" stroke-width="3"/>
+<circle cx="690" cy="402" r="7" fill="#fff" stroke="#2e8b57" stroke-width="3"/>
+<text x="252" y="451" font-size="15" font-weight="700" fill="#1d355c" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">D5</text>
+<text x="208" y="451" font-size="12" fill="#6a7b98" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace">GPIO6</text>
+<text x="708" y="451" font-size="15" font-weight="700" fill="#2f2c22" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">DC</text>
+<line x1="270" y1="446" x2="682" y2="446" stroke="#7b4bb7" stroke-width="4" stroke-linecap="round" marker-end="url(#ar5)"/>
+<text x="480" y="437" font-size="13" fill="#333" text-anchor="middle">data / command</text>
+<circle cx="270" cy="446" r="7" fill="#fff" stroke="#7b4bb7" stroke-width="3"/>
+<circle cx="690" cy="446" r="7" fill="#fff" stroke="#7b4bb7" stroke-width="3"/>
+<text x="252" y="495" font-size="15" font-weight="700" fill="#1d355c" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">D4</text>
+<text x="208" y="495" font-size="12" fill="#6a7b98" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace">GPIO5</text>
+<text x="708" y="495" font-size="15" font-weight="700" fill="#2f2c22" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">RST</text>
+<line x1="270" y1="490" x2="682" y2="490" stroke="#0f8b8d" stroke-width="4" stroke-linecap="round" marker-end="url(#ar6)"/>
+<text x="480" y="481" font-size="13" fill="#333" text-anchor="middle">reset</text>
+<circle cx="270" cy="490" r="7" fill="#fff" stroke="#0f8b8d" stroke-width="3"/>
+<circle cx="690" cy="490" r="7" fill="#fff" stroke="#0f8b8d" stroke-width="3"/>
+<text x="252" y="539" font-size="15" font-weight="700" fill="#1d355c" text-anchor="end" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">D3</text>
+<text x="208" y="539" font-size="12" fill="#6a7b98" text-anchor="end" font-family="ui-monospace, Menlo, Consolas, monospace">GPIO4</text>
+<text x="708" y="539" font-size="15" font-weight="700" fill="#2f2c22" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">BUSY</text>
+<line x1="690" y1="534" x2="278" y2="534" stroke="#c2417c" stroke-width="4" stroke-linecap="round" marker-end="url(#ar7)"/>
+<text x="480" y="525" font-size="13" fill="#333" text-anchor="middle">busy, an input to the XIAO</text>
+<circle cx="270" cy="534" r="7" fill="#fff" stroke="#c2417c" stroke-width="3"/>
+<circle cx="690" cy="534" r="7" fill="#fff" stroke="#c2417c" stroke-width="3"/>
+<rect x="40" y="608" width="280" height="112" rx="10" fill="#fafaf7" stroke="#dcd8cc"/>
+<text x="56" y="634" font-size="13" font-weight="700" fill="#1b1b1b">Left unconnected</text>
+<text x="56" y="656" font-size="12" fill="#444">MISO: the panel has no such pin. It is write-only.</text>
+<text x="56" y="673" font-size="12" fill="#444">D2 (GPIO3): a strapping pin. Keep it free.</text>
+<text x="56" y="690" font-size="12" fill="#444">D0, D7, D9: the optional button tap, not wired (U6).</text>
+<text x="56" y="707" font-size="12" fill="#444">D6 (GPIO43): UART0 TX. Never a button.</text>
+<rect x="340" y="608" width="280" height="112" rx="10" fill="#fafaf7" stroke="#dcd8cc"/>
+<text x="356" y="634" font-size="13" font-weight="700" fill="#1b1b1b">Check before power</text>
+<text x="356" y="656" font-size="12" fill="#444">BS jumper on the 4-wire SPI side. Read the silk.</text>
+<text x="356" y="673" font-size="12" fill="#444">VCC range on the silk. Use 3V3 unless it says 5 V only.</text>
+<text x="356" y="690" font-size="12" fill="#444">Wire with USB unplugged and no battery attached.</text>
+<text x="356" y="707" font-size="12" fill="#444">Pins vs the Seeed page: U1 asks you to copy it.</text>
+<rect x="640" y="608" width="280" height="112" rx="10" fill="#fafaf7" stroke="#dcd8cc"/>
+<text x="656" y="634" font-size="13" font-weight="700" fill="#1b1b1b">Power and the receiver</text>
+<text x="656" y="656" font-size="12" fill="#444">XIAO: USB-C, or a LiPo on its BAT pads (U7).</text>
+<text x="656" y="673" font-size="12" fill="#444">Display: powered from the XIAO 3V3 pin.</text>
+<text x="656" y="690" font-size="12" fill="#444">The Bluetooth receiver is a separate unit with</text>
+<text x="656" y="707" font-size="12" fill="#444">its own battery. No wire joins it to this circuit.</text>
+</svg>

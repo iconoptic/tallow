@@ -1,0 +1,793 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content, viewport-fit=cover">
+<title>agent</title>
+<link rel="stylesheet" href="/vendor/xterm.css">
+<style>
+  @font-face { font-family: "JetBrains Mono"; font-weight: 400; font-display: swap; src: url("/vendor/jetbrains-mono-400.woff2") format("woff2"); }
+  @font-face { font-family: "JetBrains Mono"; font-weight: 700; font-display: swap; src: url("/vendor/jetbrains-mono-700.woff2") format("woff2"); }
+  /* The panel palette, copied: this page loads no shared stylesheet. */
+  :root { --bg: #14120f; --text: #f4efe6; --accent: #e7d7b1; --note: #c8bba6; --chip: #2a261f; --edge: #3a352b; --term: #14120f; --bar: 2.25rem; --pane: min(42vw, 34rem); }
+  html, body, #screen { margin: 0; border: 0; outline: 0; padding: 0; background: var(--term); }
+  html, body { height: 100%; overflow: hidden; }
+  body { height: 100dvh; font-family: system-ui, sans-serif; color: var(--text); }
+  #bar { position: fixed; top: 0; left: 0; right: 0; height: var(--bar); display: flex; align-items: center; gap: 0.5rem; padding: 0 max(0.5rem, env(safe-area-inset-right)) 0 max(0.5rem, env(safe-area-inset-left)); box-sizing: border-box; overflow-x: auto; scrollbar-width: none; white-space: nowrap; background: var(--bg); border-bottom: 1px solid var(--edge); font-size: 0.9rem; z-index: 2; }
+  #bar a, #bar button, #bar select { font: inherit; color: var(--accent); background: transparent; border: 1px solid transparent; border-radius: 0.45rem; padding: 0.15rem 0.5rem; text-decoration: none; cursor: pointer; }
+  #bar a:hover, #bar button:hover, #bar select:hover { border-color: var(--edge); }
+  #bar button[aria-pressed="true"] { background: var(--chip); border-color: var(--edge); }
+  #bar select { color: var(--note); }
+  #bar select option { background: var(--bg); color: var(--text); }
+  #bar button.view { color: var(--note); }
+  #bar button.view[aria-pressed="true"] { color: var(--accent); }
+  #bar .state { color: var(--note); font-size: 0.8rem; }
+  #bar .spacer { flex: 1; }
+  #bar #modebtn { color: var(--note); }
+  body.scrolling #bar #modebtn { color: var(--accent); background: var(--chip); border-color: var(--edge); }
+  #screen { position: fixed; top: var(--bar); left: 0; right: 0; bottom: 0; padding: 6px 8px; box-sizing: border-box; touch-action: manipulation; }
+  body.scrolling #screen { touch-action: none; }
+  body.pane #screen, body.pane #logs { right: var(--pane); }
+  #logs { display: none; position: fixed; top: var(--bar); left: 0; right: 0; bottom: 0; padding: 6px 8px; box-sizing: border-box; background: var(--term); }
+  body.logs #logs { display: block; }
+  body.logs #screen { visibility: hidden; }
+  #pane { display: none; position: fixed; top: var(--bar); right: 0; bottom: 0; width: var(--pane); box-sizing: border-box; border-left: 1px solid var(--edge); background: var(--bg); padding: 0.5rem; flex-direction: column; gap: 0.4rem; }
+  body.pane #pane { display: flex; }
+  body:not(.eye) #eyewrap, body:not(.eye) #eyenote, body:not(.eye) #diag { display: none; }
+  #eyewrap { position: relative; flex: none; line-height: 0; }
+  #eyefps, #eyerx { position: absolute; color: #fff; font: 600 0.75rem/1.25 ui-monospace, monospace; text-shadow: 0 0 2px #000, 1px 1px 2px #000, -1px -1px 2px #000; pointer-events: none; }
+  #eyefps { top: 0.4rem; right: 0.5rem; }
+  #eyerx { left: 0.5rem; right: 0.5rem; bottom: 0.4rem; white-space: pre-wrap; }
+  #eyerx .bad { color: #ffb4a8; }
+  #eyerx .good { color: #c4e6bd; }
+  #pane img { display: block; width: 100%; height: auto; max-height: calc((100vh - var(--bar)) * 0.45); object-fit: contain; border-radius: 0.45rem; background: #000; }
+  body:not(.hw) #stats { display: none; }
+  #stats { flex: 1; min-height: 8rem; border-top: 1px solid var(--edge); padding-top: 0.4rem; background: var(--term); border-radius: 0.45rem; overflow: hidden; }
+  #diag { flex: none; color: var(--note); font-size: 0.8rem; }
+  #diag summary { cursor: pointer; user-select: none; }
+  #eyestat { margin: 0.3rem 0 0; max-height: 30vh; overflow-y: auto; font: 0.72rem/1.35 ui-monospace, monospace; color: var(--text); white-space: pre-wrap; }
+  #eyestat .warn { color: #ffb454; }
+  #eyestat .dim { color: var(--note); }
+  #pane .note { color: var(--note); font-size: 0.8rem; }
+  @media (max-width: 700px) {
+    :root { --pane: 100vw; }
+    body.pane #screen { right: 0; visibility: hidden; }
+    body.pane #pane { overflow-y: auto; }
+    #bar { gap: 0.15rem; }
+    #bar a, #bar button, #bar select { padding: 0.15rem 0.35rem; }
+    #bar select { max-width: 5.5rem; }
+    #bar .wide { display: none; }
+  }
+  .xterm .xterm-helper-textarea { opacity: 0.01 !important; }
+  #screen .xterm .xterm-viewport { overflow: hidden !important; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <a href="/" aria-label="back">←<span class="wide"> back</span></a>
+  <button id="agentbtn" class="view" type="button" aria-pressed="true" title="the agent terminal">agent</button>
+  <button id="logsbtn" class="view" type="button" aria-pressed="false" title="container, agent, gateway and session logs, live">logs</button>
+  <span class="state" id="state"></span>
+  <span class="spacer"></span>
+  <select id="theme" aria-label="terminal theme">
+    <option value="tallow">tallow</option>
+    <option value="solarized">solarized dark</option>
+    <option value="midnight">midnight</option>
+  </select>
+  <button id="modebtn" type="button" aria-pressed="false" title="click the terminal (or here) to switch: type at the prompt, or scroll the transcript with the wheel or a finger">type</button>
+  <button id="eyebtn" type="button" aria-pressed="false" title="fpga eye feed">eye</button>
+  <button id="hwbtn" type="button" aria-pressed="false" title="hardware monitor (independent of the eye; hiding it closes its stats socket)">hw</button>
+</div>
+<div id="screen"></div>
+<div id="logs"></div>
+<div id="pane"><div id="eyewrap"><img id="eyeimg" alt="fpga eye"><span id="eyefps"></span><span id="eyerx"></span></div><span class="note" id="eyenote">fpga eye</span><details id="diag"><summary>diag</summary><pre id="eyestat"></pre></details><div id="stats"></div></div>
+<script type="module">
+import { Terminal } from "/vendor/xterm.mjs";
+import { WebglAddon } from "/vendor/xterm-addon-webgl.mjs";
+
+// fpga-eye page crop (hermes/eye/eye.py), refreshed while the pane is open.
+const EYE_URL = "http://192.168.86.3:18765/latest.jpg";
+const EYE_STATS_URL = "http://192.168.86.3:18765/stats.json";
+// Ctrl+C restarts the session when it has ended or printed nothing for this long.
+const QUIET_MS = 3000;
+
+const THEMES = {
+  tallow: {
+    background: "#14120f", foreground: "#f4efe6", cursor: "#e7d7b1", cursorAccent: "#14120f",
+    selectionBackground: "#3a352b",
+    black: "#2a261f", red: "#e0806f", green: "#a9d6a0", yellow: "#e7d7b1", blue: "#8fb3d9", magenta: "#c9a2d4", cyan: "#8fcfc4", white: "#d8d0c2",
+    brightBlack: "#6b6458", brightRed: "#ffb4a8", brightGreen: "#c4e6bd", brightYellow: "#f6e8c4", brightBlue: "#b3cdea", brightMagenta: "#dcc0e4", brightCyan: "#b0e2da", brightWhite: "#f4efe6",
+  },
+  solarized: {
+    background: "#002b36", foreground: "#839496", cursor: "#93a1a1", cursorAccent: "#002b36",
+    selectionBackground: "#073642",
+    black: "#073642", red: "#dc322f", green: "#859900", yellow: "#b58900", blue: "#268bd2", magenta: "#d33682", cyan: "#2aa198", white: "#eee8d5",
+    brightBlack: "#586e75", brightRed: "#cb4b16", brightGreen: "#586e75", brightYellow: "#657b83", brightBlue: "#839496", brightMagenta: "#6c71c4", brightCyan: "#93a1a1", brightWhite: "#fdf6e3",
+  },
+  midnight: {
+    background: "#0b0f1a", foreground: "#c9d1e3", cursor: "#7aa2f7", cursorAccent: "#0b0f1a",
+    selectionBackground: "#1f2a44",
+    black: "#151b2b", red: "#f7768e", green: "#9ece6a", yellow: "#e0af68", blue: "#7aa2f7", magenta: "#bb9af7", cyan: "#7dcfff", white: "#a9b1d6",
+    brightBlack: "#414868", brightRed: "#ff8fa3", brightGreen: "#b5e08a", brightYellow: "#ecc48d", brightBlue: "#9ab8ff", brightMagenta: "#cdb3ff", brightCyan: "#a4dcff", brightWhite: "#e6ebf7",
+  },
+};
+
+function stored(key, fallback) {
+  try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
+}
+function store(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* private window: not kept */ }
+}
+
+const screen = document.getElementById("screen");
+const stateText = document.getElementById("state");
+const themeSelect = document.getElementById("theme");
+let logTerm = null;
+let statsTerm = null;
+let themeName = THEMES[stored("agent.theme", "tallow")] ? stored("agent.theme", "tallow") : "tallow";
+themeSelect.value = themeName;
+
+// Font size: Ctrl+Alt+= / Ctrl+Alt+- (kept per browser). A phone starts at 13.
+const FONT_MIN = 9, FONT_MAX = 24;
+let fontSize = Math.min(FONT_MAX, Math.max(FONT_MIN, Number(stored("agent.font", window.innerWidth <= 700 ? "13" : "15")) || 15));
+const term = new Terminal({
+  fontSize,
+  fontFamily: "'JetBrains Mono', ui-monospace, monospace",
+  lineHeight: 1.15,
+  cursorStyle: "bar",
+  cursorBlink: true,
+  scrollback: 0,
+  theme: THEMES[themeName],
+});
+term.open(screen);
+try {
+  const webgl = new WebglAddon();
+  webgl.onContextLoss(() => webgl.dispose());
+  term.loadAddon(webgl);
+} catch { /* no WebGL: xterm's DOM renderer */ }
+
+// Text selection: the hermes TUI turns on mouse reporting, which hands every
+// drag to the app and makes the screen unselectable. Swallow those DECSET
+// modes so a drag selects text like any terminal (the wheel still scrolls).
+const MOUSE_MODES = new Set([9, 1000, 1001, 1002, 1003, 1005, 1006, 1015, 1016]);
+// Whether the app asked for SGR mouse reports (1006). Scroll mode then sends
+// it wheel reports itself; otherwise it sends Shift+Up/Down.
+let appSgrMouse = false;
+function keepSelection(t, track) {
+  const modes = (params) => params.flatMap((p) => (Array.isArray(p) ? p : [p]));
+  t.parser.registerCsiHandler({ prefix: "?", final: "h" }, (params) => {
+    const flat = modes(params);
+    if (track && flat.includes(1006)) appSgrMouse = true;
+    return flat.length > 0 && flat.every((p) => MOUSE_MODES.has(p));
+  });
+  if (track) {
+    t.parser.registerCsiHandler({ prefix: "?", final: "l" }, (params) => {
+      if (modes(params).includes(1006)) appSgrMouse = false;
+      return false;   // xterm still applies the reset
+    });
+  }
+}
+// Ctrl+Shift+C copies the selection; Ctrl+Shift+V pastes (the browser's own
+// paste event, which xterm turns into input). Plain Ctrl+C stays a terminal key.
+function copyText(text) {
+  if (!text) return;
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).catch(() => legacyCopy(text));
+  } else {
+    legacyCopy(text);
+  }
+}
+function legacyCopy(text) {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  try { document.execCommand("copy"); } catch { /* nothing to do */ }
+  area.remove();
+}
+function clipboardKeys(t) {
+  t.attachCustomKeyEventHandler((ev) => {
+    if (ev.type !== "keydown" || !ev.ctrlKey || !ev.shiftKey) return true;
+    const key = ev.key.toLowerCase();
+    if (key === "c") { copyText(t.getSelection()); ev.preventDefault(); return false; }
+    if (key === "v") return false;   // let the browser fire paste
+    return true;
+  });
+}
+keepSelection(term, true);
+clipboardKeys(term);
+
+function applyTheme(name) {
+  themeName = name;
+  const theme = THEMES[name];
+  term.options.theme = theme;
+  if (logTerm) logTerm.options.theme = theme;
+  if (statsTerm) statsTerm.options.theme = theme;
+  document.documentElement.style.setProperty("--term", theme.background);
+  store("agent.theme", name);
+}
+applyTheme(themeName);
+themeSelect.addEventListener("change", () => { applyTheme(themeSelect.value); restoreMode(); });
+
+const recent = [];
+function remember(data) {
+  recent.push([data, performance.now()]);
+  while (recent.length > 8) recent.shift();
+}
+function alreadySent(data) {
+  const now = performance.now();
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const [text, at] = recent[i];
+    if (now - at > 80) break;
+    if (text === data) return true;
+  }
+  return false;
+}
+
+function hookArea(area) {
+  if (area.dataset.tallow) return;
+  area.dataset.tallow = "1";
+  area.addEventListener("beforeinput", (ev) => {
+    const kind = ev.inputType;
+    if (kind !== "insertText" && kind !== "insertLineBreak") return;
+    const data = kind === "insertLineBreak" ? "\r" : ev.data;
+    if (typeof data !== "string" || data.length === 0) return;
+    ev.preventDefault();
+    if (!alreadySent(data)) term.input(data);
+  }, true);
+}
+function hookAreas() {
+  screen.querySelectorAll("textarea.xterm-helper-textarea").forEach(hookArea);
+}
+hookAreas();
+new MutationObserver(hookAreas).observe(screen, { childList: true, subtree: true });
+
+let socket = null;
+let sentCols = 0;
+let sentRows = 0;
+let lastOutput = 0;
+let ended = false;
+
+function keyboardInset() {
+  const view = window.visualViewport;
+  if (!view) return 0;
+  const covered = window.innerHeight - view.height - view.offsetTop;
+  return covered >= 80 ? covered : 0;
+}
+function sendResize() {
+  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  if (term.cols < 2 || term.rows < 1) return;
+  if (term.cols === sentCols && term.rows === sentRows) return;
+  sentCols = term.cols;
+  sentRows = term.rows;
+  socket.send(JSON.stringify({ cols: term.cols, rows: term.rows }));
+}
+// xterm 6 scales its rows to the current column count, so a cell taken from
+// those rows cannot grow the grid. Measure the font outside the terminal.
+function cellSize() {
+  const probe = document.createElement("span");
+  const sample = "W".repeat(64);
+  probe.textContent = sample;
+  probe.style.position = "absolute";
+  probe.style.left = "-9999px";
+  probe.style.top = "0";
+  probe.style.whiteSpace = "pre";
+  probe.style.fontFamily = term.options.fontFamily;
+  probe.style.fontSize = term.options.fontSize + "px";
+  probe.style.lineHeight = "normal";
+  document.body.appendChild(probe);
+  const rect = probe.getBoundingClientRect();
+  probe.remove();
+  return { width: rect.width / sample.length, height: rect.height * (term.options.lineHeight || 1) };
+}
+function fitScreen() {
+  const cell = cellSize();
+  if (cell.width < 1 || cell.height < 1) return;
+  const style = getComputedStyle(screen);
+  const width = screen.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const height = screen.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  let cols = Math.max(2, Math.min(500, Math.floor(width / cell.width)));
+  let rows = Math.max(1, Math.min(200, Math.floor(height / cell.height)));
+  if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
+  const widget = term.element;
+  if (widget) {
+    if (widget.offsetWidth > width && cols > 2) cols -= 1;
+    if (widget.offsetHeight > height && rows > 1) rows -= 1;
+    if (term.cols !== cols || term.rows !== rows) term.resize(cols, rows);
+  }
+  sendResize();
+}
+function applyInset() {
+  const inset = keyboardInset();
+  screen.style.bottom = inset + "px";
+  fitScreen();
+  if (inset > 0) {
+    window.scrollTo(0, 0);
+    term.scrollToBottom();
+  }
+}
+
+// A hung or finished session used to need a page reload. Ctrl+C now restarts
+// it (a new `hermes --tui --continue`) when the session has ended or has been
+// quiet for QUIET_MS; otherwise it is an ordinary Ctrl+C for the app.
+function restart() {
+  if (socket) {
+    const old = socket;
+    socket = null;
+    try { old.close(); } catch { /* already closed */ }
+  }
+  term.reset();
+  appSgrMouse = false;
+  sentCols = 0;
+  sentRows = 0;
+  connect();
+}
+term.onData((data) => {
+  remember(data);
+  if (data === "\x03" && (ended || !socket || performance.now() - lastOutput > QUIET_MS)) {
+    restart();
+    return;
+  }
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(new TextEncoder().encode(data));
+});
+// Two modes, switched by a click (or tap) on the terminal or the mode button:
+//   type    the prompt has the cursor and the keyboard; the wheel does nothing
+//           (xterm would turn it into Up/Down, which walks the prompt history)
+//   scroll  the prompt is released; the wheel, or a finger drag, scrolls the
+//           hermes transcript (SGR wheel reports, as a mouse-aware terminal sends)
+// A drag that selects text is not a click and does not switch.
+const modeButton = document.getElementById("modebtn");
+// `typing` is the chosen mode, not raw focus: a bar button takes focus for a
+// moment and the mode survives it (restoreMode).
+let typing = false;
+function setTyping(on) {
+  typing = on;
+  if (on) term.focus(); else term.blur();
+  document.body.classList.toggle("scrolling", !on);
+  modeButton.textContent = on ? "type" : "scroll";
+  modeButton.setAttribute("aria-pressed", on ? "false" : "true");
+}
+function restoreMode() { setTyping(typing); }
+modeButton.addEventListener("click", () => setTyping(!typing));
+let press = null;
+screen.addEventListener("pointerdown", (ev) => {
+  if (ev.button !== 0) return;
+  press = { x: ev.clientX, y: ev.clientY, was: typing };
+}, true);
+screen.addEventListener("pointerup", (ev) => {
+  const p = press;
+  press = null;
+  if (!p || ev.button !== 0) return;
+  if (Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > 6) {   // a drag: selection, no switch
+    if (!p.was) setTimeout(() => term.blur(), 0);   // xterm took focus on mousedown
+    return;
+  }
+  // xterm moves focus itself on mousedown; decide after it has.
+  setTimeout(() => { if (!term.hasSelection()) setTyping(!p.was); }, 0);
+}, true);
+function cellAt(x, y) {
+  const box = (term.element || screen).getBoundingClientRect();
+  const col = Math.min(term.cols, Math.max(1, Math.floor((x - box.left) / (box.width / term.cols)) + 1));
+  const row = Math.min(term.rows, Math.max(1, Math.floor((y - box.top) / (box.height / term.rows)) + 1));
+  return [col, row];
+}
+function sendWheel(up, x, y, times) {
+  if (!socket || socket.readyState !== WebSocket.OPEN || times < 1) return;
+  const [col, row] = cellAt(x, y);
+  const one = appSgrMouse ? "\x1b[<" + (up ? 64 : 65) + ";" + col + ";" + row + "M" : (up ? "\x1b[1;2A" : "\x1b[1;2B");
+  socket.send(new TextEncoder().encode(one.repeat(Math.min(times, 10))));
+}
+const WHEEL_STEP_PX = 100;   // one mouse-wheel notch
+let wheelLeft = 0;
+screen.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  ev.stopPropagation();
+  if (typing) return;
+  const px = ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaMode === 2 ? ev.deltaY * 500 : ev.deltaY;
+  if (Math.sign(px) !== Math.sign(wheelLeft)) wheelLeft = 0;
+  wheelLeft += px;
+  const steps = Math.trunc(wheelLeft / WHEEL_STEP_PX);
+  if (steps === 0) return;
+  wheelLeft -= steps * WHEEL_STEP_PX;
+  sendWheel(steps < 0, ev.clientX, ev.clientY, Math.abs(steps));
+}, { capture: true, passive: false });
+let touchY = null;
+let touchLeft = 0;
+screen.addEventListener("touchstart", (ev) => {
+  touchY = ev.touches.length === 1 ? ev.touches[0].clientY : null;
+  touchLeft = 0;
+}, { passive: true });
+screen.addEventListener("touchmove", (ev) => {
+  if (typing || touchY === null || ev.touches.length !== 1) return;
+  ev.preventDefault();
+  const t = ev.touches[0];
+  touchLeft += t.clientY - touchY;
+  touchY = t.clientY;
+  const step = cellSize().height * 1.5;
+  const steps = Math.trunc(touchLeft / step);
+  if (steps === 0) return;
+  touchLeft -= steps * step;
+  sendWheel(steps > 0, t.clientX, t.clientY, Math.abs(steps));   // finger down = older lines
+}, { passive: false });
+document.addEventListener("keydown", (ev) => {
+  if (!ev.ctrlKey || !ev.altKey || ev.metaKey) return;
+  const step = ev.key === "=" || ev.key === "+" ? 1 : ev.key === "-" || ev.key === "_" ? -1 : 0;
+  if (!step) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  fontSize = Math.min(FONT_MAX, Math.max(FONT_MIN, fontSize + step));
+  term.options.fontSize = fontSize;
+  store("agent.font", String(fontSize));
+  applyInset();
+}, true);
+// Scroll mode keeps the keyboard useful: PgUp/PgDn and Up/Down scroll, and
+// any printable key goes back to the prompt carrying that key.
+document.addEventListener("keydown", (ev) => {
+  if (typing || document.body.classList.contains("logs") || screen.contains(document.activeElement) || ev.target.closest("select, input, textarea")) return;
+  if (!socket || socket.readyState !== WebSocket.OPEN) return;
+  const send = (text) => { ev.preventDefault(); socket.send(new TextEncoder().encode(text)); };
+  if (ev.key === "PageUp") return send("\x1b[5~");
+  if (ev.key === "PageDown") return send("\x1b[6~");
+  if (ev.key === "ArrowUp") return send("\x1b[1;2A");
+  if (ev.key === "ArrowDown") return send("\x1b[1;2B");
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (ev.key.length === 1 || ev.key === "Enter") {
+    ev.preventDefault();
+    setTyping(true);
+    term.input(ev.key === "Enter" ? "\r" : ev.key);
+  }
+});
+
+function connect() {
+  ended = false;
+  stateText.textContent = "connecting";
+  const live = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/agent/pty");
+  socket = live;
+  live.binaryType = "arraybuffer";
+  live.addEventListener("open", () => {
+    if (socket !== live) return;
+    stateText.textContent = "";
+    lastOutput = performance.now();
+    applyInset();
+    setTyping(true);
+  });
+  live.addEventListener("message", (ev) => {
+    if (socket !== live || typeof ev.data === "string") return;
+    lastOutput = performance.now();
+    term.write(new Uint8Array(ev.data));
+  });
+  live.addEventListener("close", () => {
+    if (socket !== live) return;
+    ended = true;
+    stateText.textContent = "ended · ctrl+c restarts";
+    term.write("\r\n\x1b[2m[session ended: ctrl+c to restart]\x1b[0m\r\n");
+  });
+}
+
+// Logs view: the container's output and every hermes log (/agent/logs), live.
+// Read-only. The socket reconnects forever, so the view never goes dark.
+const logsBox = document.getElementById("logs");
+const agentButton = document.getElementById("agentbtn");
+const logsButton = document.getElementById("logsbtn");
+let logSocket = null;
+let logRetry = 1000;
+function fitLogs() {
+  if (!logTerm) return;
+  const cell = cellSize();
+  const style = getComputedStyle(logsBox);
+  const width = logsBox.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const height = logsBox.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  if (cell.width < 1 || width < 10) return;
+  const cols = Math.max(20, Math.min(500, Math.floor(width / cell.width)));
+  const rows = Math.max(5, Math.min(200, Math.floor(height / cell.height)));
+  if (logTerm.cols !== cols || logTerm.rows !== rows) logTerm.resize(cols, rows);
+  if (logSocket && logSocket.readyState === WebSocket.OPEN) logSocket.send(JSON.stringify({ cols, rows }));
+}
+function connectLogs() {
+  const live = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/agent/logs");
+  logSocket = live;
+  live.binaryType = "arraybuffer";
+  live.addEventListener("open", () => { logRetry = 1000; fitLogs(); });
+  live.addEventListener("message", (ev) => {
+    if (typeof ev.data !== "string") logTerm.write(new Uint8Array(ev.data));
+  });
+  live.addEventListener("close", () => {
+    if (logSocket !== live) return;
+    logTerm.write("\r\n\x1b[2m[log stream dropped; reconnecting]\x1b[0m\r\n");
+    setTimeout(connectLogs, logRetry);
+    logRetry = Math.min(logRetry * 2, 10000);
+  });
+}
+function openLogs() {
+  if (logTerm) return;
+  logTerm = new Terminal({
+    fontSize: 13,
+    fontFamily: term.options.fontFamily,
+    lineHeight: 1.1,
+    scrollback: 20000,
+    disableStdin: true,
+    cursorBlink: false,
+    theme: THEMES[themeName],
+  });
+  logTerm.open(logsBox);
+  try { const gl = new WebglAddon(); gl.onContextLoss(() => gl.dispose()); logTerm.loadAddon(gl); } catch { /* DOM renderer */ }
+  clipboardKeys(logTerm);
+  new ResizeObserver(() => fitLogs()).observe(logsBox);
+  connectLogs();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && logSocket && logSocket.readyState > WebSocket.OPEN) connectLogs();
+  });
+}
+function setView(logs) {
+  document.body.classList.toggle("logs", logs);
+  agentButton.setAttribute("aria-pressed", logs ? "false" : "true");
+  logsButton.setAttribute("aria-pressed", logs ? "true" : "false");
+  if (logs) { openLogs(); requestAnimationFrame(fitLogs); logTerm.focus(); }
+  else { requestAnimationFrame(applyInset); restoreMode(); }
+}
+agentButton.addEventListener("click", () => setView(false));
+logsButton.addEventListener("click", () => setView(true));
+
+// Stats: tools/agent_stats.py (GPU, context, CPU, memory, top processes) under the eye
+// image, on /agent/stats. Read-only; reconnects forever while the pane exists.
+const statsBox = document.getElementById("stats");
+let statsSocket = null;
+let statsRetry = 1000;
+let statsTimer = 0;
+function fitStats() {
+  if (!statsTerm || !document.body.classList.contains("hw")) return;
+  const probe = { width: 0, height: 0 };
+  const span = document.createElement("span");
+  span.textContent = "W".repeat(32);
+  span.style.cssText = "position:absolute;left:-9999px;white-space:pre;font-size:12px;font-family:" + term.options.fontFamily;
+  document.body.appendChild(span);
+  const r = span.getBoundingClientRect(); span.remove();
+  probe.width = r.width / 32; probe.height = r.height * 1.05;
+  if (probe.width < 1) return;
+  const cols = Math.max(30, Math.min(200, Math.floor((statsBox.clientWidth - 4) / probe.width)));
+  const rows = Math.max(6, Math.min(80, Math.floor((statsBox.clientHeight - 4) / probe.height)));
+  if (statsTerm.cols !== cols || statsTerm.rows !== rows) statsTerm.resize(cols, rows);
+  if (statsSocket && statsSocket.readyState === WebSocket.OPEN) statsSocket.send(JSON.stringify({ cols, rows }));
+}
+function connectStats() {
+  if (!document.body.classList.contains("hw")) return;
+  const live = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/agent/stats");
+  statsSocket = live;
+  live.binaryType = "arraybuffer";
+  // The retry resets only after the socket has stayed open ~10 s, so a flapping
+  // connection backs off instead of reconnecting every second.
+  let stable = null;
+  live.addEventListener("open", () => {
+    stable = setTimeout(() => { statsRetry = 1000; }, 10000);
+    fitStats();
+  });
+  live.addEventListener("message", (ev) => {
+    if (typeof ev.data !== "string") statsTerm.write(new Uint8Array(ev.data));
+  });
+  live.addEventListener("close", () => {
+    clearTimeout(stable);
+    if (statsSocket !== live) return;
+    statsTimer = setTimeout(connectStats, statsRetry);
+    statsRetry = Math.min(statsRetry * 2, 10000);
+  });
+}
+function openStats() {
+  if (!document.body.classList.contains("hw")) return;
+  if (statsTerm) {
+    requestAnimationFrame(fitStats);
+    if (!statsSocket) { statsRetry = 1000; connectStats(); }
+    return;
+  }
+  statsTerm = new Terminal({
+    fontSize: 12,
+    fontFamily: term.options.fontFamily,
+    lineHeight: 1.05,
+    scrollback: 0,
+    disableStdin: true,
+    cursorBlink: false,
+    theme: THEMES[themeName],
+  });
+  statsTerm.open(statsBox);
+  try { const gl = new WebglAddon(); gl.onContextLoss(() => gl.dispose()); statsTerm.loadAddon(gl); } catch { /* DOM renderer */ }
+  clipboardKeys(statsTerm);
+  new ResizeObserver(() => fitStats()).observe(statsBox);
+  requestAnimationFrame(() => { fitStats(); connectStats(); });
+}
+
+// hw button: show or hide the monitor. Hidden closes its socket, which frees one
+// of the 4 viewer slots and stops the sampler ssh for this tab.
+const hwButton = document.getElementById("hwbtn");
+function syncPane() {
+  const b = document.body.classList;
+  b.toggle("pane", b.contains("eye") || b.contains("hw"));
+}
+function setHw(show) {
+  document.body.classList.toggle("hw", show);
+  syncPane();
+  hwButton.setAttribute("aria-pressed", show ? "true" : "false");
+  if (!show) {
+    clearTimeout(statsTimer);
+    const live = statsSocket;
+    statsSocket = null;
+    if (live) live.close();
+  } else {
+    openStats();
+  }
+  store("agent.hw", show ? "1" : "0");
+  requestAnimationFrame(applyInset);
+}
+hwButton.addEventListener("click", () => { setHw(!document.body.classList.contains("hw")); restoreMode(); });
+
+// Eye pane: the fpga-eye crop beside the terminal, polled only while open.
+const eyeButton = document.getElementById("eyebtn");
+const eyeImage = document.getElementById("eyeimg");
+const eyeNote = document.getElementById("eyenote");
+const eyeFps = document.getElementById("eyefps");
+const eyeStat = document.getElementById("eyestat");
+const eyeRx = document.getElementById("eyerx");
+const diag = document.getElementById("diag");
+diag.open = stored("agent.diag", "0") === "1";
+diag.addEventListener("toggle", () => store("agent.diag", diag.open ? "1" : "0"));
+let camFps = null;
+let viewFps = "";
+function ago(s) {
+  if (s == null) return "never";
+  return s < 90 ? Math.round(s) + "s ago" : s < 5400 ? Math.round(s / 60) + "m ago" : (s / 3600).toFixed(1) + "h ago";
+}
+function paintFps() {
+  const parts = [];
+  if (camFps != null) parts.push("cam " + camFps.toFixed(1));
+  if (viewFps) parts.push("view " + viewFps);
+  eyeFps.textContent = parts.length ? parts.join(" · ") + " fps" : "";
+}
+const pct = (x) => (x == null ? "?" : Math.round(x * 100) + "%");
+// Lines of [text, class] segments, drawn as text nodes (no markup from data).
+function draw(el, lines) {
+  el.replaceChildren();
+  lines.forEach((line, i) => {
+    if (i) el.append("\n");
+    for (const seg of Array.isArray(line) ? line : [line]) {
+      const [text, cls] = Array.isArray(seg) ? seg : [seg, null];
+      if (!cls) { el.append(String(text)); continue; }
+      const span = document.createElement("span");
+      span.className = cls;
+      span.textContent = String(text);
+      el.append(span);
+    }
+  });
+}
+const hex = (words) => words.map((w) => String(w).replace(/^0x/, "")).join(" ");
+// Live decode (fpga/worker/live_rx.py) over the image: the newest copy's
+// words, CRC, and the error rate over the last copies. Times are workstation
+// uptime seconds, the lab's time base.
+function paintRx(rx) {
+  if (!rx) { draw(eyeRx, ["rx off"]); return; }
+  const recent = rx.recent || [];
+  const last = recent[recent.length - 1];
+  const head = "rx " + rx.state + (rx.copies ? " · err " + pct(rx.error_rate) + " (" + rx.errors + "/" + rx.copies + ") · 1st " + pct(rx.first_pass_rate) : "");
+  if (rx.state !== "locked" || !last) {
+    draw(eyeRx, [head + (rx.pilot && rx.pilot.score != null ? " · pilot " + rx.pilot.score : "")]);
+    return;
+  }
+  draw(eyeRx, [
+    head,
+    [last.count + "w ", last.ok_any ? ["crc ok", "good"] : ["crc bad", "bad"], " @" + Number(last.up0).toFixed(1)],
+    last.words ? hex(last.words) : "—",
+  ]);
+}
+function rxStrip(recent) {
+  // # read on the first try, + read by a later window, x never read
+  return recent.map((r) => (r.ok ? "#" : r.ok_any ? "+" : "x")).join("");
+}
+function rate(x) { return x != null && x >= 0.5 ? [pct(x), "warn"] : pct(x); }
+function paintStats(d) {
+  const c = d.calib && typeof d.calib === "object" ? d.calib : null;
+  const calibState = c ? c.state : d.calib;
+  const dec = d.decoder || {};
+  const ce = dec.calib_events || {};
+  const last = dec.last;
+  const rx = d.rx;
+  const lines = [];
+  lines.push("up " + (d.up_s == null ? "?" : d.up_s.toFixed(1)) + " s (workstation uptime)");
+  lines.push("cam " + (d.fps == null ? "?" : d.fps.toFixed(1)) + " fps · drops " + d.drops_1m + "/min · frame age " + (d.age_s == null ? "?" : d.age_s.toFixed(2) + "s") + " · led " + d.led);
+  lines.push(calibState === "ok" ? "calib ok · contrast " + c.contrast + " · " + ago(c.age_s) : [["calib " + calibState, "warn"]]);
+  lines.push(["calib runs " + (ce.ok || 0) + " ok / " + (ce.blind || 0) + " blind",
+    ...(ce.last_age_s != null ? [" · last ", ce.last_ok ? "ok" : ["blind", "warn"], " " + ago(ce.last_age_s)] : [])]);
+  lines.push("");
+  if (rx) {
+    const p = rx.pilot || {};
+    lines.push("live rx " + rx.state + " · " + rx.frames + " frames / " + rx.window_s + " s · decode " + (rx.decode_ms == null ? "?" : rx.decode_ms + " ms"));
+    lines.push("pilot score " + (p.score ?? "?") + " gain " + (p.gain ?? "?") + " · contrast " + (rx.contrast ?? "?") + (rx.count_seen != null ? " · " + rx.count_seen + " words" : ""));
+    if (rx.copies) {
+      lines.push(["copies " + rx.copies + " · err ", rate(rx.error_rate), " · first pass " + pct(rx.first_pass_rate)]);
+      lines.push([[rxStrip(rx.recent || []) + "  (# first try, + later, x never)", "dim"]]);
+      for (const r of (rx.recent || []).slice(-4).reverse()) {
+        lines.push([[Number(r.up0).toFixed(1) + "–" + Number(r.up1).toFixed(1) + " " + (r.ok_any ? "ok " : "bad") + " " + r.ok_tries + "/" + r.tries + " fit " + r.fit + (r.words ? " " + hex(r.words) : ""), "dim"]]);
+      }
+    }
+  } else {
+    lines.push([["live rx off (fpga-live-rx.service)", "dim"]]);
+  }
+  lines.push("");
+  if (dec.window) {
+    lines.push(["worker reports · copy errors ", rate(dec.copy_error_rate), " · " + dec.runs_ok + "/" + dec.window + " runs ok"]);
+    lines.push([[dec.recent, "dim"]]);
+    if (last) lines.push([["last " + last.copies_ok + "/" + last.expected + " copies" + (last.contrast != null ? " · contrast " + last.contrast : "") + " · " + ago(last.age_s), "dim"]]);
+  } else {
+    lines.push([["worker reports: none logged yet", "dim"]]);
+  }
+  draw(eyeStat, lines);
+  paintRx(rx);
+  camFps = typeof d.fps === "number" ? d.fps : null;
+  paintFps();
+}
+function pollStats() {
+  fetch(EYE_STATS_URL + "?t=" + Date.now(), { cache: "no-store" })
+    .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(paintStats)
+    .catch(() => { camFps = null; paintFps(); eyeRx.textContent = ""; draw(eyeStat, [[["eye stats unavailable", "dim"]]]); });
+}
+let statTimer = 0;
+let eyeFrames = [];
+function tickFps() {
+  const now = performance.now();
+  eyeFrames.push(now);
+  while (eyeFrames.length && now - eyeFrames[0] > 3000) eyeFrames.shift();
+  const span = now - eyeFrames[0];
+  viewFps = eyeFrames.length > 1 ? (((eyeFrames.length - 1) * 1000) / span).toFixed(1) : "";
+  paintFps();
+}
+let eyeTimer = 0;
+function pollEye() {
+  const next = new Image();
+  next.onload = () => { eyeImage.src = next.src; tickFps(); eyeNote.textContent = "fpga eye · " + new Date().toLocaleTimeString(); };
+  next.onerror = () => { viewFps = ""; paintFps(); eyeFrames = []; eyeNote.textContent = "fpga eye unreachable"; };
+  next.src = EYE_URL + "?t=" + Date.now();
+}
+function setEye(open) {
+  document.body.classList.toggle("eye", open);
+  syncPane();
+  eyeButton.setAttribute("aria-pressed", open ? "true" : "false");
+  clearInterval(eyeTimer);
+  eyeFrames = [];
+  viewFps = "";
+  clearInterval(statTimer);
+  eyeStat.textContent = "";
+  eyeRx.textContent = "";
+  paintFps();
+  if (open) {
+    pollEye();
+    pollStats();
+    statTimer = setInterval(pollStats, 1000);
+    eyeTimer = setInterval(pollEye, 500);
+  }
+  store("agent.eye", open ? "1" : "0");
+  requestAnimationFrame(applyInset);
+}
+eyeButton.addEventListener("click", () => { setEye(!document.body.classList.contains("eye")); restoreMode(); });
+// The eye and the hw monitor are independent; the pane shows while either is on.
+// Unset hw follows the old behaviour: on with the eye.
+const eyeWas = stored("agent.eye", "0") === "1";
+const hwWas = stored("agent.hw", eyeWas ? "1" : "0") === "1";
+setHw(hwWas);
+setEye(eyeWas);
+
+const view = window.visualViewport;
+if (view) {
+  view.addEventListener("resize", applyInset);
+  view.addEventListener("scroll", applyInset);
+}
+window.addEventListener("resize", applyInset);
+window.addEventListener("scroll", () => {
+  if (keyboardInset() > 0) window.scrollTo(0, 0);
+}, { passive: true });
+new ResizeObserver(() => applyInset()).observe(screen);
+Promise.all([document.fonts.load(fontSize + "px 'JetBrains Mono'"), document.fonts.ready]).finally(() => {
+  applyInset();
+  connect();
+});
+</script>
+</body>
+</html>

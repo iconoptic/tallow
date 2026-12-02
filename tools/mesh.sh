@@ -11,6 +11,7 @@
 #   tools/mesh.sh fmt                  format all Rust in place
 #   tools/mesh.sh test                 mesh core tests, on this machine
 #   tools/mesh.sh daemon check         fmt, clippy, and tests for host/
+#   tools/mesh.sh daemon fmt           cargo fmt for host/ (check fails on unformatted code)
 #   tools/mesh.sh daemon build         release build of tallowd
 #                                      (both run in tallow-rust-host, built from
 #                                      tools/rust-host.Dockerfile: the pinned image plus libdbus)
@@ -40,7 +41,26 @@
 #   tools/mesh.sh build                release image for a classic ESP32
 #   tools/mesh.sh size                 image size against the OTA slot
 #   tools/mesh.sh cam-build            release image for an ESP32-S3 cam
+#   tools/mesh.sh idf-s3 <src-dir> -- <cargo args>
+#                                      build an ESP32-S3 crate. Mounts firmware/cam-hal
+#                                      read-only at /cam-hal and the crate at /src.
+#                                      No Wi-Fi file, mesh key, or OTA key.
+#   tools/mesh.sh idf-flash <port> <elf> <bootloader> <partitions>
+#                                      write those files. No reservation, no panel,
+#                                      no wait on port 6053.
+#   tools/mesh.sh cam-yield <mac>      mark that MAC external. cam-flash refuses it,
+#                                      and learn leaves the row as it is.
+#   tools/mesh.sh cam-role <mac> printer|toby
+#                                      say where a cataloged cam is. printer renames it into
+#                                      printer-cam-N and sets role printer, and the panel
+#                                      puts it on /printer. toby is the default. Opens nothing.
 #   tools/mesh.sh cam-size             cam image size against its OTA slot
+#   tools/mesh.sh desk-check           fmt, clippy, and tests for firmware/desk-core
+#   tools/mesh.sh desk-build           release image for the XIAO ESP32-S3 desk unit
+#   tools/mesh.sh desk-size            desk image size against its 0x300000 slot
+#   tools/mesh.sh desk-flash <port> <elf> <bootloader> <partitions>
+#                                      write those files with an 8 MB flash size.
+#                                      No reservation and no panel.
 #   tools/mesh.sh cam-image            write the cam app image to firmware/cam/target/ota.bin
 #   tools/mesh.sh cam-flash <port>     read the chip and MAC (refusing anything but an ESP32-S3),
 #                                      learn a new one as the next toby-cam-N, reserve its own
@@ -77,7 +97,8 @@
 #                                      ESP32, learn a new one as the next node-N, allow its
 #                                      Bluetooth address on tallow-iot, then write the image
 #                                      and this build's bootloader. The USB socket is not
-#                                      the board: the MAC is.
+#                                      the board: the MAC is. Prints the map id, MAC bytes
+#                                      2 through 5 little-endian.
 #   tools/mesh.sh monitor /dev/ttyUSB0 [seconds]   print a board's serial output
 #   tools/mesh.sh bench /dev/ttyUSB0 [--deny <id-hex>]... [--seconds N]   refuse root ids, print its @ lines
 #   tools/mesh.sh backup /dev/ttyUSB0  save a board's whole flash to data/firmware-backups/
@@ -107,6 +128,14 @@ CAM_ELF="target/xtensa-esp32s3-espidf/release/tallow-cam"
 CAM_SECRETS="${ROOT}/firmware/cam/secrets.yaml"
 # The mesh node's already-checked-out IDF, so the cam build does not clone it.
 CAM_IDF="${MESH}/node/.embuild/espressif/esp-idf/v5.5.5"
+# The desk unit is a second ESP32-S3 image. It bakes Wi-Fi and a bearer token
+# from firmware/desk/secrets.yaml. It does not read the mesh key or ota.pub.
+DESK="${ROOT}/firmware/desk"
+DESK_CORE="${ROOT}/firmware/desk-core"
+DESK_ELF="target/xtensa-esp32s3-espidf/release/tallow-desk"
+DESK_SECRETS="${ROOT}/firmware/desk/secrets.yaml"
+# app0 and app1 in firmware/desk/partitions.csv. 0x300000.
+DESK_SLOT=3145728
 KEY="${MESH}/mesh.key"
 # The OTA signing pair. ota.key is the private seed and is gitignored. ota.pub is
 # the public key, tracked. The node build bakes in the mesh key and ota.pub.
@@ -196,6 +225,7 @@ cam_container() {
   mkdir -p "${MESH}/.cache/registry" "${MESH}/.cache/git"
   local -a args=(--rm "${HARDEN[@]}" --userns=keep-id --user "$(id -u):$(id -g)" -w "$workdir"
     -v "${CAM}:/cam"
+    -v "${ROOT}/firmware/cam-hal:/cam-hal"
     -v "${MESH}/.cache/registry:/home/esp/.cargo/registry"
     -v "${MESH}/.cache/git:/home/esp/.cargo/git"
     -v "${MESH}/core:/mesh/core:ro"
@@ -220,6 +250,67 @@ in_cam() {
 
 in_cam_plain() {
   run_cam_plain /cam bash -lc "set -euo pipefail; $*"
+}
+
+# An ESP32-S3 crate that is not the station image. The camera HAL is mounted
+# read-only. The Wi-Fi file, the mesh key, and the OTA key are not mounted, so
+# a build.rs that still reads them fails.
+idf_s3() {
+  local src="$1"
+  shift
+  [[ -f "${src}/Cargo.toml" ]] || die "No Cargo.toml in ${src}."
+  src="$(cd "$src" && pwd)"
+  mkdir -p "${MESH}/.cache/registry" "${MESH}/.cache/git"
+  local -a args=(--rm "${HARDEN[@]}" --userns=keep-id --user "$(id -u):$(id -g)" -w /src
+    -v "${src}:/src"
+    -v "${ROOT}/firmware/cam-hal:/cam-hal:ro"
+    -v "${MESH}/.cache/registry:/home/esp/.cargo/registry"
+    -v "${MESH}/.cache/git:/home/esp/.cargo/git"
+    -e HOME=/home/esp)
+  if [[ -d "$CAM_IDF" ]]; then
+    args+=(-v "${CAM_IDF}:/idf:ro" -e IDF_PATH=/idf)
+  fi
+  local cmd
+  cmd="$(printf '%q ' "$@")"
+  podman run "${args[@]}" "$CAM_IMAGE" bash -lc "set -euo pipefail; ${cmd}"
+}
+
+# Write an already-built image. No address reservation, no panel, no port 6053.
+idf_flash() {
+  local port="$1" elf="$2" boot="$3" parts="$4"
+  [[ -n "$port" && -n "$elf" && -n "$boot" && -n "$parts" ]] || die "idf-flash takes a port, an elf, a bootloader, and a partition table."
+  [[ -e "$port" ]] || die "${port} is not there."
+  [[ -f "$elf" ]] || die "No elf at ${elf}."
+  [[ -f "$boot" ]] || die "No bootloader at ${boot}."
+  [[ -f "$parts" ]] || die "No partition table at ${parts}."
+  elf="$(readlink -f "$elf")"
+  boot="$(readlink -f "$boot")"
+  parts="$(readlink -f "$parts")"
+  take_port_group "$port"
+  local -a args=(--rm "${HARDEN[@]}" --userns=keep-id --user "$(id -u):$(id -g)" -w /tmp
+    -v "${elf}:/tmp/idf-app.elf:ro"
+    -v "${boot}:/tmp/idf-bootloader.bin:ro"
+    -v "${parts}:/tmp/idf-partitions.csv:ro"
+    --device "${port}:${port}" --group-add keep-groups
+    -e HOME=/home/esp)
+  podman run "${args[@]}" "$CAM_IMAGE" bash -lc "set -euo pipefail; espflash flash --non-interactive --chip esp32s3 --port ${port} --bootloader /tmp/idf-bootloader.bin --partition-table /tmp/idf-partitions.csv --erase-parts otadata --flash-size 16mb /tmp/idf-app.elf"
+}
+
+# Lowercase USB serial. Opens no port.
+port_serial_mac() {
+  usb_serial "$1" | tr '[:upper:]' '[:lower:]'
+}
+
+# cam-flash dies here, before a chip read, a reservation, or a write.
+# A missing port is left for the caller. Opens nothing.
+refuse_yielded_cam() {
+  local port="$1" serial
+  [[ -e "$port" ]] || return 0
+  serial="$(port_serial_mac "$port")"
+  [[ -n "$serial" ]] || return 0
+  if python3 "${ROOT}/tools/fleet_catalog.py" is-external "$CATALOG" "$serial"; then
+    die "${port} is yielded (${serial}). cam-flash does not write it."
+  fi
 }
 
 need_key() {
@@ -506,7 +597,8 @@ confirm_port_mac() {
     die "${port} is ${seen}, a ${chip}, not a cam. Use tools/mesh.sh flash."
   fi
   name="$(learn_board "$port" "$chip" "$seen" "$mfr")"
-  echo "MAC ${seen}: ${name:-unknown}." >&2
+  map_id="$(python3 "${ROOT}/tools/fleet_catalog.py" mesh-id "$seen")"
+  echo "MAC ${seen}: ${name:-unknown}, map ${map_id}." >&2
   printf '%s\n' "$seen"
 }
 
@@ -568,6 +660,117 @@ hide_node_target() {
 hide_cam_target() {
   mkdir -p "${CAM}/target"
   chmod 700 "${CAM}/target"
+}
+
+# The desk image embeds the Wi-Fi password and the bearer token.
+hide_desk_target() {
+  mkdir -p "${DESK}/target"
+  chmod 700 "${DESK}/target"
+}
+
+need_desk_secrets() {
+  [[ -f "$DESK_SECRETS" ]] || die "firmware/desk/secrets.yaml is missing. It must hold wifi_ssid, wifi_password, and desk_token."
+}
+
+# Mounts the desk crate and desk-core. A secrets path is mounted at
+# /run/secrets.yaml. An empty path mounts none, for save-image.
+# No mesh key and no ota.pub.
+desk_container() {
+  local secrets="$1"
+  shift
+  hide_desk_target
+  mkdir -p "${MESH}/.cache/registry" "${MESH}/.cache/git"
+  local -a args=(--rm "${HARDEN[@]}" --userns=keep-id --user "$(id -u):$(id -g)" -w /desk
+    -v "${DESK}:/desk"
+    -v "${DESK_CORE}:/desk-core:ro"
+    -v "${MESH}/.cache/registry:/home/esp/.cargo/registry"
+    -v "${MESH}/.cache/git:/home/esp/.cargo/git"
+    -e HOME=/home/esp)
+  if [[ -n "$secrets" ]]; then
+    [[ -f "$secrets" ]] || die "firmware/desk/secrets.yaml is missing. It must hold wifi_ssid, wifi_password, and desk_token."
+    args+=(-v "${secrets}:/run/secrets.yaml:ro")
+  fi
+  if [[ -d "$CAM_IDF" ]]; then
+    args+=(-v "${CAM_IDF}:/idf:ro" -e IDF_PATH=/idf)
+  fi
+  podman run "${args[@]}" "$CAM_IMAGE" "$@"
+}
+
+# One desk cargo command. The log stays private, and a log that contains a
+# credential is refused without quoting the log.
+desk_logged() {
+  local secrets="$1"
+  shift
+  local log
+  log="$(mktemp)"
+  chmod 600 "$log"
+  add_exit_trap "rm -f '$log'"
+  if ! desk_container "$secrets" bash -lc "set -euo pipefail; cargo $* 2>&1" >"$log"; then
+    if ! "${ROOT}/.venv/bin/python" "${ROOT}/tools/cam_build_scan.py" log "$log" "$secrets"; then
+      rm -f "$log"
+      exit 1
+    fi
+    grep -E '^(error|warning: unused)|secrets.yaml' "$log" | head -40 >&2 || true
+    rm -f "$log"
+    die "desk cargo $* failed"
+  fi
+  if ! "${ROOT}/.venv/bin/python" "${ROOT}/tools/cam_build_scan.py" log "$log" "$secrets"; then
+    rm -f "$log"
+    exit 1
+  fi
+  grep -E '^(warning: unused|error)|Finished' "$log" || true
+  rm -f "$log"
+}
+
+# fmt, clippy, and tests for firmware/desk-core, on the host target.
+desk_check() {
+  build_rust_host_image
+  mkdir -p "${MESH}/.cache/registry" "${MESH}/.cache/git"
+  podman run --rm "${HARDEN[@]}" --userns=keep-id --user "$(id -u):$(id -g)" -w /desk-core \
+    -v "${DESK_CORE}:/desk-core" \
+    -v "${MESH}/.cache/registry:/home/esp/.cargo/registry" \
+    -v "${MESH}/.cache/git:/home/esp/.cargo/git" \
+    -e HOME=/home/esp \
+    "$RUST_HOST_IMAGE" bash -lc 'set -euo pipefail; cargo fmt --check && cargo clippy --all-targets --target x86_64-unknown-linux-gnu -- -D warnings && cargo test --target x86_64-unknown-linux-gnu'
+}
+
+# SSID tallow-iot, a dummy password, and a dummy 32-hex token. The full check
+# uses this so it never reads firmware/desk/secrets.yaml. Mode 0600, removed on
+# exit. Call it in the current shell: a command substitution would run the
+# exit trap and delete the file before the build.
+desk_throwaway_secrets() {
+  local dir file
+  dir="$(mktemp -d)"
+  add_exit_trap "rm -rf '$dir'"
+  file="${dir}/secrets.yaml"
+  cat >"$file" <<'EOF'
+wifi_ssid: tallow-iot
+wifi_password: desk-check-dummy
+desk_token: 0123456789abcdef0123456789abcdef
+EOF
+  chmod 600 "$file"
+  DESK_THROWAWAY="$file"
+}
+
+# Write an already-built desk image. 8 MB flash. No address reservation.
+desk_flash() {
+  local port="$1" elf="$2" boot="$3" parts="$4"
+  [[ -n "$port" && -n "$elf" && -n "$boot" && -n "$parts" ]] || die "desk-flash takes a port, an elf, a bootloader, and a partition table."
+  [[ -e "$port" ]] || die "${port} is not there."
+  [[ -f "$elf" ]] || die "No elf at ${elf}."
+  [[ -f "$boot" ]] || die "No bootloader at ${boot}."
+  [[ -f "$parts" ]] || die "No partition table at ${parts}."
+  elf="$(readlink -f "$elf")"
+  boot="$(readlink -f "$boot")"
+  parts="$(readlink -f "$parts")"
+  take_port_group "$port"
+  local -a args=(--rm "${HARDEN[@]}" --userns=keep-id --user "$(id -u):$(id -g)" -w /tmp
+    -v "${elf}:/tmp/idf-app.elf:ro"
+    -v "${boot}:/tmp/idf-bootloader.bin:ro"
+    -v "${parts}:/tmp/idf-partitions.csv:ro"
+    --device "${port}:${port}" --group-add keep-groups
+    -e HOME=/home/esp)
+  podman run "${args[@]}" "$CAM_IMAGE" bash -lc "set -euo pipefail; espflash flash --non-interactive --chip esp32s3 --port ${port} --bootloader /tmp/idf-bootloader.bin --partition-table /tmp/idf-partitions.csv --erase-parts otadata --flash-size 8mb /tmp/idf-app.elf"
 }
 
 # 0 when this address is reserved for a catalog cam's MAC. Opens no socket.
@@ -802,6 +1005,10 @@ run_daemon() {
       build_rust_host_image
       in_image_from "$RUST_HOST_IMAGE" /repo/host 'cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test 2>&1'
       ;;
+    fmt)
+      build_rust_host_image
+      in_image_from "$RUST_HOST_IMAGE" /repo/host 'cargo fmt --all'
+      ;;
     build)
       build_rust_host_image
       in_image_from "$RUST_HOST_IMAGE" /repo/host 'cargo build --release 2>&1 | tail -20'
@@ -821,7 +1028,7 @@ run_daemon() {
       [[ -n "${1:-}" ]] || die "Name the port: tools/mesh.sh daemon ota /dev/ttyUSBn --image <file> --sig <file> [--target <id>]"
       run_daemon_ota "$1" "${@:2}"
       ;;
-    *) die "Usage: tools/mesh.sh daemon check|build|run <port> [arguments]|gatt <port> [arguments]|ota <port> --image <file> --sig <file> [--target <id>]" ;;
+    *) die "Usage: tools/mesh.sh daemon check|fmt|build|run <port> [arguments]|gatt <port> [arguments]|ota <port> --image <file> --sig <file> [--target <id>]" ;;
   esac
 }
 
@@ -861,22 +1068,26 @@ run_check() {
   grep -E '^test result' <<<"$output"
   echo "== host tool: unit tests"
   ( cd "$ROOT" && .venv/bin/python -m unittest tools/tests/test_mesh_bench.py \
-    tools/tests/test_mesh_tool.py tools/tests/test_fleetd.py \
-    tools/tests/test_sync_panel_cams.py tools/tests/test_fleet_status.py \
+    tools/tests/test_mesh_tool.py tools/tests/test_printer_tool.py tools/tests/test_pi_harden.py tools/tests/test_pi_timelapse.py tools/tests/test_pi_camtune.py tools/tests/test_fleetd.py \
+    tools/tests/test_sync_panel_cams.py tools/tests/test_slice_stl.py tools/tests/test_fleet_status.py \
     tools/tests/test_fleet_catalog.py \
-    tools/tests/test_parse_btsnoop.py tools/tests/test_ble_discover.py 2>&1 ) | tail -1
+    tools/tests/test_parse_btsnoop.py tools/tests/test_ble_discover.py tools/tests/test_klipsch_ble.py \
+    tools/tests/test_setup_desk_audio.py tools/tests/test_desk_status.py tools/tests/test_desk_wiring.py tools/tests/test_cync_tls_front.py 2>&1 ) | tail -1
   echo "== scripts: syntax"
   local sh
-  for sh in "$ROOT"/tools/*.sh; do bash -n "$sh" || die "syntax error in ${sh}"; done
+  for sh in "$ROOT"/tools/*.sh "$ROOT"/printer/pi/*.sh; do bash -n "$sh" || die "syntax error in ${sh}"; done
   ( cd "$ROOT" && .venv/bin/python -m py_compile tools/*.py ) || die "a Python file does not compile"
   echo "ok"
   echo "== cam push: signature"
   cam_push_test
   echo "== panel: page tests"
   ( cd "$ROOT" && .venv/bin/python -m unittest tools/tests/test_cams_page.py tools/tests/test_devices_page.py tools/tests/test_traffic_page.py 2>&1 ) | tail -1
+  echo "== desk-core: fmt, clippy, tests"
+  desk_check
   echo "== node and cam: fmt"
   in_image /mesh/node 'cargo fmt --check'
   in_cam_plain 'cargo fmt --check'
+  run_cam_plain /cam-hal bash -lc "set -euo pipefail; cargo fmt --check"
   if [[ "$fast" != "--fast" ]]; then
     need_key
     hide_node_target
@@ -894,9 +1105,16 @@ run_check() {
     hide_cam_target
     scan_cam_image
     "${ROOT}/.venv/bin/python" "${ROOT}/tools/tests/stack_budget.py" "${CAM}/${CAM_ELF}" --chains "${ROOT}/tools/tests/stack_chains_cam.json"
+    desk_throwaway_secrets
+    echo "== desk: clippy"
+    desk_logged "$DESK_THROWAWAY" clippy --release -- -D warnings
+    hide_desk_target
+    echo "== desk: firmware build"
+    desk_logged "$DESK_THROWAWAY" build --release
+    hide_desk_target
     echo "== tallowd: release build, HTTP contract"
     run_daemon build | tail -1
-    ( cd "$ROOT" && .venv/bin/python tools/tests/panel_contract.py 2>&1 ) | head -1
+    ( cd "$ROOT" && .venv/bin/python tools/tests/panel_contract.py 2>&1 ) | tail -1
   fi
   echo "check passed"
 }
@@ -1008,6 +1226,7 @@ case "${1:-}" in
     in_image /mesh/node 'cargo fmt'
     in_image /repo/host 'cargo fmt --all'
     in_cam_plain 'cargo fmt'
+    run_cam_plain /cam-hal bash -lc "set -euo pipefail; cargo fmt"
     ;;
   test)
     in_image /mesh/core 'cargo test --target x86_64-unknown-linux-gnu -- --nocapture 2>&1'
@@ -1027,9 +1246,33 @@ case "${1:-}" in
     cam_logged build --release
     hide_cam_target
     ;;
+  idf-s3)
+    src="${2:?Name the crate directory.}"
+    [[ "${3:-}" == "--" ]] || die "idf-s3 <src-dir> -- <cargo args>"
+    shift 3
+    [[ $# -gt 0 ]] || die "idf-s3 needs a cargo command after --."
+    idf_s3 "$src" "$@"
+    ;;
+  idf-flash)
+    [[ -n "${5:-}" ]] || die "idf-flash takes a port, an elf, a bootloader, and a partition table."
+    [[ -z "${6:-}" ]] || die "idf-flash takes a port, an elf, a bootloader, and a partition table."
+    idf_flash "$2" "$3" "$4" "$5"
+    ;;
+  cam-yield)
+    mac="${2:?Name the MAC.}"
+    [[ -z "${3:-}" ]] || die "cam-yield takes a MAC."
+    python3 "${ROOT}/tools/fleet_catalog.py" yield "$CATALOG" "$BOARDS" "$mac"
+    ;;
+  cam-role)
+    mac="${2:?Name the MAC.}"
+    role="${3:?Name the role: printer or toby.}"
+    [[ -z "${4:-}" ]] || die "cam-role takes a MAC and a role."
+    python3 "${ROOT}/tools/fleet_catalog.py" role "$CATALOG" "$BOARDS" "$mac" "$role"
+    ;;
   cam-flash)
     port="${2:?Name the port}"
     [[ -z "${3:-}" ]] || die "cam-flash takes a port, not an address."
+    refuse_yielded_cam "$port"
     need_cam_port "$port"
     bootloader="target/xtensa-esp32s3-espidf/release/bootloader.bin"
     [[ -f "${CAM}/${bootloader}" ]] || die "No bootloader at firmware/cam/${bootloader}. Run: tools/mesh.sh cam-build"
@@ -1084,6 +1327,24 @@ case "${1:-}" in
     ;;
   cam-size)
     in_cam "espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv ${CAM_ELF} /tmp/app.bin 2>&1 | grep -E 'App/part'"
+    ;;
+  desk-check)
+    desk_check
+    ;;
+  desk-build)
+    need_desk_secrets
+    desk_logged "$DESK_SECRETS" build --release
+    hide_desk_target
+    ;;
+  desk-size)
+    [[ -f "${DESK}/${DESK_ELF}" ]] || die "No desk image at firmware/desk/${DESK_ELF}. Run: tools/mesh.sh desk-build"
+    echo "Slot ${DESK_SLOT} bytes (0x300000)."
+    desk_container "" bash -lc "set -euo pipefail; espflash save-image --chip esp32s3 --flash-size 8mb --partition-table partitions.csv ${DESK_ELF} /tmp/app.bin 2>&1 | grep -E 'App/part'"
+    ;;
+  desk-flash)
+    [[ -n "${5:-}" ]] || die "desk-flash takes a port, an elf, a bootloader, and a partition table."
+    [[ -z "${6:-}" ]] || die "desk-flash takes a port, an elf, a bootloader, and a partition table."
+    desk_flash "$2" "$3" "$4" "$5"
     ;;
   ports)
     [[ -z "${2:-}" || "${2}" == --read ]] || die "ports takes only --read."

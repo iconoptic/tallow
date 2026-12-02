@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{to_bytes, Body, Bytes};
-use axum::extract::{Path, Request, State};
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -24,8 +25,14 @@ use super::access::{
     authenticate, cookie_value, secret_eq, session_token, Agent, Channel, Principal, COOKIE,
     SCOPES, TRAFFIC_SCOPE,
 };
+use super::agent_tui;
+use super::cync;
+use super::labels;
 use super::mesh_map;
 use super::pages;
+use super::sdr;
+use super::slicer::{self, SliceError};
+use super::soundbar;
 use super::Panel;
 use crate::cams::{self, Cam, Feed};
 use crate::library::{self, Error, Group};
@@ -328,6 +335,12 @@ fn cam_settings_json(cam: &Cam) -> Value {
     if cam.rotation != 0 {
         value["rotation"] = json!(cam.rotation);
     }
+    if let Some(word) = cam.place.word() {
+        value["place"] = json!(word);
+    }
+    if let Some(word) = cam.via.word() {
+        value["via"] = json!(word);
+    }
     value
 }
 
@@ -336,6 +349,9 @@ fn cam_public_json(cam: &Cam) -> Value {
     let mut value = json!({"id": cam.id, "name": cam.name});
     if cam.rotation != 0 {
         value["rotation"] = json!(cam.rotation);
+    }
+    if let Some(word) = cam.place.word() {
+        value["place"] = json!(word);
     }
     value
 }
@@ -439,6 +455,314 @@ async fn cams_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
     page(&panel, &req, || pages::cams_page(&panel.title()))
 }
 
+async fn exterior_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    page(&panel, &req, pages::exterior_page)
+}
+
+/// The Slice page.
+async fn slice_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    page(&panel, &req, pages::slice_page)
+}
+
+/// The Flexus Core 100 page.
+async fn soundbar_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    page(&panel, &req, || pages::soundbar_page().to_owned())
+}
+
+/// The Cync bulb page. The house LAN only; the socket is a 404.
+async fn cync_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    page(&panel, &req, || pages::cync_page().to_owned())
+}
+
+/// The PT-D600 page. The house LAN only; the socket is a 404.
+async fn labels_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    page(&panel, &req, || pages::labels_page().to_owned())
+}
+
+fn cync_of(panel: &Panel) -> Result<&cync::Cync, ApiError> {
+    panel
+        .cync
+        .as_deref()
+        .ok_or_else(|| ApiError::new(404, "the cync bulb is not set up"))
+}
+
+fn cync_error(fail: cync::Fail) -> Response {
+    ApiError::new(fail.status(), fail.detail()).into_response()
+}
+
+async fn api_cync_get(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let bulb = match cync_of(&panel) {
+        Ok(bulb) => bulb,
+        Err(error) => return error.into_response(),
+    };
+    match bulb.call(cync::Order::Status).await {
+        Ok(value) => json_response(StatusCode::OK, &value),
+        Err(fail) => cync_error(fail),
+    }
+}
+
+/// What the bulb's Wi-Fi side is doing. Always answers; a bulb that has not joined
+/// the isolated network is `connected: false`.
+async fn api_cync_lan(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    match cync_of(&panel) {
+        Ok(bulb) => json_response(StatusCode::OK, &bulb.lan()),
+        Err(error) => error.into_response(),
+    }
+}
+
+async fn api_cync_post(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let bulb = match cync_of(&panel) {
+        Ok(bulb) => bulb,
+        Err(error) => return error.into_response(),
+    };
+    let body = match read_body(req).await {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
+    let order = match cync::order(&body) {
+        Ok(order) => order,
+        Err(message) => return ApiError::new(400, &message).into_response(),
+    };
+    match bulb.call(order).await {
+        Ok(value) => json_response(StatusCode::OK, &value),
+        Err(fail) => cync_error(fail),
+    }
+}
+
+fn labels_of(panel: &Panel) -> Result<&labels::Labels, ApiError> {
+    panel
+        .labels
+        .as_deref()
+        .ok_or_else(|| ApiError::new(404, "the label printer is not set up"))
+}
+
+fn labels_error(fail: labels::Fail) -> Response {
+    ApiError::new(fail.status(), fail.detail()).into_response()
+}
+
+async fn api_labels_get(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let printer = match labels_of(&panel) {
+        Ok(printer) => printer,
+        Err(error) => return error.into_response(),
+    };
+    match printer.call(labels::Order::Status).await {
+        Ok(value) => json_response(StatusCode::OK, &value),
+        Err(fail) => labels_error(fail),
+    }
+}
+
+async fn api_labels_post(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let printer = match labels_of(&panel) {
+        Ok(printer) => printer,
+        Err(error) => return error.into_response(),
+    };
+    let body = match read_body(req).await {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = only_fields(&body, &["text", "png", "high_resolution", "copies"]) {
+        return error.into_response();
+    }
+    let order = match labels::order(&body) {
+        Ok(order) => order,
+        Err(message) => return ApiError::new(400, &message).into_response(),
+    };
+    match printer.call(order).await {
+        Ok(value) => json_response(StatusCode::OK, &value),
+        Err(fail) => labels_error(fail),
+    }
+}
+
+fn soundbar_of(panel: &Panel) -> Result<&soundbar::Soundbar, ApiError> {
+    panel
+        .soundbar
+        .as_deref()
+        .ok_or_else(|| ApiError::new(404, "the soundbar is not set up"))
+}
+
+fn soundbar_error(message: String) -> Response {
+    ApiError::new(502, &message).into_response()
+}
+
+async fn api_soundbar_get(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let bar = match soundbar_of(&panel) {
+        Ok(bar) => bar,
+        Err(error) => return error.into_response(),
+    };
+    match bar.call("status").await {
+        Ok(value) => json_response(StatusCode::OK, &value),
+        Err(message) => soundbar_error(message),
+    }
+}
+
+async fn api_soundbar_post(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let bar = match soundbar_of(&panel) {
+        Ok(bar) => bar,
+        Err(error) => return error.into_response(),
+    };
+    let body = match read_body(req).await {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
+    let command = match soundbar::command(&body) {
+        Ok(command) => command,
+        Err(message) => return ApiError::new(400, &message).into_response(),
+    };
+    match bar.call(&command).await {
+        Ok(value) => json_response(StatusCode::OK, &value),
+        Err(message) => soundbar_error(message),
+    }
+}
+
+fn slicer_of(panel: &Panel) -> Result<&slicer::Slicer, ApiError> {
+    panel
+        .slicer
+        .as_deref()
+        .ok_or_else(|| ApiError::new(404, "slicing is not set up"))
+}
+
+fn slice_error(error: SliceError) -> Response {
+    match error {
+        SliceError::Busy => ApiError::new(429, "another file is being sliced").into_response(),
+        SliceError::Failed(message) => ApiError::new(500, &message).into_response(),
+    }
+}
+
+/// `POST /api/slice?name=part.stl[&send=1]` with the STL as the body. Slices it with the
+/// repo's profile and checks the result. With `send=1` a file that passes is also put on the
+/// printer's file list. It never starts a print.
+async fn api_slice(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let slicer = match slicer_of(&panel) {
+        Ok(slicer) => slicer,
+        Err(error) => return error.into_response(),
+    };
+    let is_stream = req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/octet-stream"));
+    if !is_stream {
+        return ApiError::new(415, "send the STL as application/octet-stream").into_response();
+    }
+    let pairs = slicer::query_pairs(req.uri().query());
+    let name = pairs
+        .iter()
+        .find(|(key, _)| key == "name")
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    if !name.to_ascii_lowercase().ends_with(".stl") {
+        return ApiError::new(400, "name must be the file's name, ending .stl").into_response();
+    }
+    let send = pairs
+        .iter()
+        .any(|(key, value)| key == "send" && value == "1");
+    let bytes = match to_bytes(req.into_body(), slicer::STL_MAX).await {
+        Ok(bytes) => bytes,
+        Err(_) => return ApiError::new(413, "that file is too large").into_response(),
+    };
+    match slicer.slice(&name, &bytes, send).await {
+        Ok(value) => json_response(StatusCode::OK, &value),
+        Err(error) => slice_error(error),
+    }
+}
+
+async fn api_slice_files(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    match slicer_of(&panel) {
+        Ok(slicer) => json_response(StatusCode::OK, &json!({"files": slicer.files()})),
+        Err(error) => error.into_response(),
+    }
+}
+
+/// `POST /api/slice/send` with `{"name": "part.gcode"}`: put a file this page made on the printer.
+async fn api_slice_send(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let slicer = match slicer_of(&panel) {
+        Ok(slicer) => slicer,
+        Err(error) => return error.into_response(),
+    };
+    let body = match read_body(req).await {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = only_fields(&body, &["name"]) {
+        return error.into_response();
+    }
+    let Some(name) = body.get("name").and_then(Value::as_str) else {
+        return ApiError::new(400, "name is the G-code file's name").into_response();
+    };
+    match slicer.send(name).await {
+        Ok(value) => json_response(StatusCode::OK, &value),
+        Err(SliceError::Failed(message)) if message == "no such file" => {
+            ApiError::new(404, "not found").into_response()
+        }
+        Err(error) => slice_error(error),
+    }
+}
+
+async fn slice_download(
+    State(panel): State<Arc<Panel>>,
+    Path(name): Path<String>,
+    req: Request,
+) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let slicer = match slicer_of(&panel) {
+        Ok(slicer) => slicer,
+        Err(error) => return error.into_response(),
+    };
+    let Some(path) = slicer.path_of(&name) else {
+        return ApiError::new(404, "not found").into_response();
+    };
+    let Ok(Ok(bytes)) = tokio::task::spawn_blocking(move || std::fs::read(path)).await else {
+        return ApiError::new(404, "not found").into_response();
+    };
+    let mut response = Response::new(Body::from(bytes));
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    response
+}
+
+async fn printer_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    page(&panel, &req, pages::printer_page)
+}
+
 async fn settings_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
     page(&panel, &req, || pages::settings_page(&panel.title()))
 }
@@ -449,6 +773,322 @@ async fn devices_page(State(panel): State<Arc<Panel>>, req: Request) -> Response
 
 async fn traffic_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
     page(&panel, &req, || pages::traffic_page().to_owned())
+}
+
+async fn ota_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    page(&panel, &req, || pages::ota_page().to_owned())
+}
+
+fn ota_of(panel: &Panel) -> Result<&super::ota::Update, ApiError> {
+    panel
+        .ota
+        .as_ref()
+        .ok_or_else(|| ApiError::new(404, "the mesh map is not set up"))
+}
+
+async fn api_ota_get(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let update = match ota_of(&panel) {
+        Ok(update) => update,
+        Err(error) => return error.into_response(),
+    };
+    json_response(StatusCode::OK, &update.document())
+}
+
+async fn api_ota_post(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let update = match ota_of(&panel) {
+        Ok(update) => update,
+        Err(error) => return error.into_response(),
+    };
+    let body = match read_body(req).await {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = only_fields(&body, &["target"]) {
+        return error.into_response();
+    }
+    let Some(target) = body.get("target").and_then(Value::as_str).and_then(node_id) else {
+        return ApiError::new(400, "name one node, as hex").into_response();
+    };
+    match update.start(panel.mesh_host.as_ref(), target) {
+        Ok(()) => json_response(StatusCode::OK, &update.document()),
+        Err(error) => ApiError::new(error.status(), error.detail()).into_response(),
+    }
+}
+
+/// Eight hex digits, or fewer. Anything else is not a node id.
+fn node_id(text: &str) -> Option<u32> {
+    let hex = text.strip_prefix("0x").unwrap_or(text);
+    if hex.is_empty() || hex.len() > 8 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
+async fn agent_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    page(&panel, &req, || pages::agent_page().to_owned())
+}
+
+async fn sdr_page(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    page(&panel, &req, || pages::sdr_page().to_owned())
+}
+
+async fn radioreceiver_js(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    asset_ok(
+        pages::radioreceiver_js(),
+        "application/javascript; charset=utf-8",
+    )
+}
+
+fn sdr_of(panel: &Panel) -> Result<Arc<sdr::SdrLink>, ApiError> {
+    panel
+        .sdr
+        .clone()
+        .ok_or_else(|| ApiError::new(404, "the hermes-1 radio is not set up on this panel"))
+}
+
+fn sdr_reply(status: u16, body: &Value) -> Response {
+    json_response(
+        StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY),
+        body,
+    )
+}
+
+async fn sdr_status(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let link = match sdr_of(&panel) {
+        Ok(link) => link,
+        Err(error) => return error.into_response(),
+    };
+    let (status, body) = link
+        .call(
+            "GET",
+            "/sdr/status",
+            None,
+            std::time::Duration::from_secs(30),
+        )
+        .await;
+    sdr_reply(status, &body)
+}
+
+/// One radio job: login, the job's own fields only, then the broker (which checks ranges again).
+async fn sdr_job(
+    panel: Arc<Panel>,
+    req: Request,
+    path: &str,
+    fields: &[&str],
+    secs: u64,
+    min_width_hz: u32,
+) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let link = match sdr_of(&panel) {
+        Ok(link) => link,
+        Err(error) => return error.into_response(),
+    };
+    let body = match read_body(req).await {
+        Ok(body) => body,
+        Err(error) => return error.into_response(),
+    };
+    if let Err(error) = only_fields(&body, fields) {
+        return error.into_response();
+    }
+    let lo = body
+        .get("start_mhz")
+        .or(body.get("freq_mhz"))
+        .and_then(Value::as_f64);
+    let hi = body
+        .get("stop_mhz")
+        .or(body.get("freq_mhz"))
+        .and_then(Value::as_f64);
+    if let (Some(lo), Some(hi)) = (lo, hi) {
+        let (lo, hi) = ((lo * 1e6) as u64, (hi * 1e6) as u64);
+        let mid = (lo + hi) / 2;
+        let width = u32::try_from(hi.saturating_sub(lo))
+            .unwrap_or(u32::MAX)
+            .max(min_width_hz);
+        if let Some(why) = sdr::passband_problem(mid, width) {
+            return ApiError::new(400, &why).into_response();
+        }
+    }
+    let (status, out) = link
+        .call(
+            "POST",
+            path,
+            Some(&Value::Object(body)),
+            std::time::Duration::from_secs(secs),
+        )
+        .await;
+    sdr_reply(status, &out)
+}
+
+async fn sdr_scan(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    sdr_job(
+        panel,
+        req,
+        "/sdr/scan",
+        &[
+            "start_mhz",
+            "stop_mhz",
+            "seconds",
+            "step_khz",
+            "gain",
+            "ppm",
+        ],
+        170,
+        0,
+    )
+    .await
+}
+
+async fn sdr_adsb(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    sdr_job(panel, req, "/sdr/adsb", &["seconds", "gain", "ppm"], 170, 0).await
+}
+
+async fn sdr_decode(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    sdr_job(
+        panel,
+        req,
+        "/sdr/decode",
+        &["freq_mhz", "seconds", "gain", "ppm"],
+        350,
+        0,
+    )
+    .await
+}
+
+/// One IQ capture at a frequency, decoded several ways on hermes-1. The capture is 250 kS/s
+/// wide, so the cellular check covers that whole window, not just the center.
+async fn sdr_analyze(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    sdr_job(
+        panel,
+        req,
+        "/sdr/analyze",
+        &["freq_mhz", "seconds", "gain", "ppm"],
+        150,
+        sdr::ANALYZE_RATE,
+    )
+    .await
+}
+
+/// The live receiver: a WebSocket bridged to the broker's rtl_tcp session on hermes-1.
+async fn sdr_iq(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let link = match sdr_of(&panel) {
+        Ok(link) => link,
+        Err(error) => return error.into_response(),
+    };
+    let start = match sdr::iq_start(&slicer::query_pairs(req.uri().query())) {
+        Ok(start) => start,
+        Err(why) => return ApiError::new(400, &why).into_response(),
+    };
+    let (mut parts, _body) = req.into_parts();
+    match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+        Ok(upgrade) => {
+            upgrade.on_upgrade(move |socket| async move { link.stream(socket, start).await })
+        }
+        Err(rejection) => rejection.into_response(),
+    }
+}
+
+async fn agent_pty(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let (mut parts, _body) = req.into_parts();
+    match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+        Ok(upgrade) => {
+            let panel = panel.clone();
+            upgrade.on_upgrade(move |socket| agent_tui::serve(panel, socket))
+        }
+        Err(rejection) => rejection.into_response(),
+    }
+}
+
+async fn agent_stats(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let (mut parts, _body) = req.into_parts();
+    match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+        Ok(upgrade) => {
+            let panel = panel.clone();
+            upgrade.on_upgrade(move |socket| agent_tui::serve_stats(panel, socket))
+        }
+        Err(rejection) => rejection.into_response(),
+    }
+}
+
+async fn agent_logs(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    let (mut parts, _body) = req.into_parts();
+    match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+        Ok(upgrade) => {
+            let panel = panel.clone();
+            upgrade.on_upgrade(move |socket| agent_tui::serve_logs(panel, socket))
+        }
+        Err(rejection) => rejection.into_response(),
+    }
+}
+
+async fn xterm_js(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    asset_ok(pages::xterm_js(), "application/javascript; charset=utf-8")
+}
+
+async fn xterm_css(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    asset_ok(pages::xterm_css(), "text/css; charset=utf-8")
+}
+
+async fn xterm_webgl(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    asset_ok(
+        pages::xterm_webgl(),
+        "application/javascript; charset=utf-8",
+    )
+}
+
+async fn mono_regular(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    bytes_ok(pages::mono_font(false), "font/woff2")
+}
+
+async fn mono_bold(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    bytes_ok(pages::mono_font(true), "font/woff2")
+}
+
+async fn xterm_fit(State(panel): State<Arc<Panel>>, req: Request) -> Response {
+    if let Err(error) = lan_viewer(&panel, &req) {
+        return error.into_response();
+    }
+    asset_ok(pages::xterm_fit(), "application/javascript; charset=utf-8")
 }
 
 fn traffic_db(panel: &Panel) -> Option<std::path::PathBuf> {
@@ -622,6 +1262,18 @@ async fn timeline_css(State(panel): State<Arc<Panel>>, req: Request) -> Response
         return error.into_response();
     }
     asset_ok(pages::timeline_css(), "text/css; charset=utf-8")
+}
+
+fn bytes_ok(body: &'static [u8], content_type: &'static str) -> Response {
+    let mut response = Response::new(Body::from(body));
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("max-age=86400"),
+    );
+    response
 }
 
 fn asset_ok(body: &'static str, content_type: &'static str) -> Response {
@@ -1160,9 +1812,49 @@ pub fn router(panel: Arc<Panel>, chan: Channel) -> Router {
         .route("/lights", get_only(lights_page))
         .route("/lights/", get(lights_redirect))
         .route("/cams", get_only(cams_page))
+        .route("/exterior", get_only(exterior_page))
+        .route("/printer", get_only(printer_page))
+        .route("/slice", get_only(slice_page))
+        .route("/soundbar", get_only(soundbar_page))
+        .route(
+            "/api/soundbar",
+            get_only(api_soundbar_get).post(api_soundbar_post),
+        )
+        .route("/cync", get_only(cync_page))
+        .route("/api/cync", get_only(api_cync_get).post(api_cync_post))
+        .route("/api/cync/lan", get_only(api_cync_lan))
+        .route("/labels", get_only(labels_page))
+        .route(
+            "/api/labels",
+            get_only(api_labels_get).post(api_labels_post),
+        )
+        .route("/slice/files/{name}", get_only(slice_download))
+        .route("/api/slice", post(api_slice))
+        .route("/api/slice/files", get_only(api_slice_files))
+        .route("/api/slice/send", post(api_slice_send))
         .route("/settings", get_only(settings_page))
         .route("/devices", get_only(devices_page))
         .route("/traffic", get_only(traffic_page))
+        .route("/ota", get_only(ota_page))
+        .route("/api/ota", get_only(api_ota_get).post(api_ota_post))
+        .route("/agent", get_only(agent_page))
+        .route("/agent/pty", get_only(agent_pty))
+        .route("/agent/logs", get_only(agent_logs))
+        .route("/agent/stats", get_only(agent_stats))
+        .route("/sdr", get_only(sdr_page))
+        .route("/sdr/iq", get_only(sdr_iq))
+        .route("/api/sdr/status", get_only(sdr_status))
+        .route("/api/sdr/scan", post(sdr_scan))
+        .route("/api/sdr/adsb", post(sdr_adsb))
+        .route("/api/sdr/decode", post(sdr_decode))
+        .route("/api/sdr/analyze", post(sdr_analyze))
+        .route("/vendor/radioreceiver.js", get_only(radioreceiver_js))
+        .route("/vendor/xterm.mjs", get_only(xterm_js))
+        .route("/vendor/xterm.css", get_only(xterm_css))
+        .route("/vendor/xterm-addon-fit.mjs", get_only(xterm_fit))
+        .route("/vendor/xterm-addon-webgl.mjs", get_only(xterm_webgl))
+        .route("/vendor/jetbrains-mono-400.woff2", get_only(mono_regular))
+        .route("/vendor/jetbrains-mono-700.woff2", get_only(mono_bold))
         .route("/vendor/vis-timeline.js", get_only(timeline_js))
         .route("/vendor/vis-timeline.css", get_only(timeline_css))
         .route("/panel.css", get_only(panel_css))

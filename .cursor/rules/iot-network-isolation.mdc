@@ -45,4 +45,13 @@ The control-panel web app is the only path from regular Wi-Fi into the sandbox. 
 #        phone uses the control panel only
 ```
 
+## Satellite hosts
+
+A satellite host runs open software the user builds. The only one is the printer Pi, `tallow-printer`. It opens no vendor cloud connection, and it sits on the house LAN. Its own firewall admits only `rustlan` and named workstations. It never joins `tallow-iot`, and `tallow-iot` never gets a route to it.
+
+```text
+# BAD — a vendor-firmware device on the house LAN, called a satellite
+# GOOD — the printer Pi (`tallow-printer`)
+```
+
 When changing drivers, host networking, firmware setup, or the panel, keep this boundary. Network layout detail lives in `docs/04-firmware-liberation-and-network-isolation.md`.

@@ -18,9 +18,14 @@ codegen-units = 1
 opt-level = "s"
 debug = "line-tables-only"
 
+[features]
+default = ["station"]
+station = ["dep:tallow-mesh-core"]
+
 [dependencies]
 esp-idf-svc = { version = "0.53", default-features = false, features = ["std", "binstart", "native", "alloc", "experimental"] }
-tallow-mesh-core = { path = "../mesh/core" }
+tallow-mesh-core = { path = "../mesh/core", optional = true }
+tallow-cam-hal = { path = "../cam-hal" }
 
 [build-dependencies]
 embuild = "0.33"

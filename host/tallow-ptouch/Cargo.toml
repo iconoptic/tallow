@@ -1,0 +1,8 @@
+[package]
+name = "tallow-ptouch"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Raster jobs for a Brother PT-D600: status, text, and a dithered image"
+
+[dependencies]

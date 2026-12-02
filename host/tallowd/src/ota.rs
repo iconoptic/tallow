@@ -165,7 +165,9 @@ pub fn command(argv: &[String]) -> Result<i32> {
     let map: serde_json::Value = serde_json::from_str(&map_text)
         .with_context(|| format!("{} is not a map", job.map.display()))?;
     let choice = choose(&map, signed.product, signed.version, job.target);
-    report_choice(&choice, &signed);
+    for line in describe(&choice, &signed) {
+        println!("{line}");
+    }
     if choice.due.is_empty() {
         if job.target.is_some() && choice.current.is_empty() {
             eprintln!("tallowd ota: the named node was not updated");
@@ -315,19 +317,72 @@ fn identity_of(row: &serde_json::Value) -> Option<(u8, u32, u32)> {
     Some((product as u8, running as u32, floor as u32))
 }
 
-fn report_choice(choice: &Choice, signed: &Signed) {
+/// The lines `tallowd ota` prints before it opens a port.
+pub fn describe(choice: &Choice, signed: &Signed) -> Vec<String> {
+    let mut lines = Vec::new();
     for id in &choice.current {
-        println!("{id:08x} is already at version {} or newer", signed.version);
+        lines.push(format!(
+            "{id:08x} is already at version {} or newer",
+            signed.version
+        ));
     }
     for id in &choice.silent {
-        println!("{id:08x} has not reported a firmware version");
+        lines.push(format!("{id:08x} has not reported a firmware version"));
     }
     for id in &choice.other {
-        println!(
+        lines.push(format!(
             "{id:08x} is another product, and this image is product {}",
             signed.product
+        ));
+    }
+    lines
+}
+
+/// What a signed image would do to the map, read before any port opens.
+pub struct Plan {
+    pub lines: Vec<String>,
+    pub due: Vec<u32>,
+    pub product: u8,
+    pub version: u32,
+}
+
+/// Reads the image's signature and the map. `Err` is a missing or unusable
+/// image, and it names no key. `only` limits the plan to one node. An empty
+/// `due` means the port stays closed.
+pub fn plan(
+    image: &std::path::Path,
+    sig: &std::path::Path,
+    map: &std::path::Path,
+    only: Option<u32>,
+) -> Result<Plan> {
+    if !image.is_file() || !sig.is_file() {
+        bail!(
+            "no signed node image is in {}. tools/mesh.sh ota-image writes it, and tools/mesh.sh ota-sign <image> node <version> signs it",
+            image.display()
         );
     }
+    let signed = read_signed(sig)?;
+    if slot_of(signed.product).is_none() {
+        bail!("{}", Fail::Product(signed.product));
+    }
+    let map_value = std::fs::read_to_string(map)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let choice = choose(&map_value, signed.product, signed.version, only);
+    let mut lines = describe(&choice, &signed);
+    if choice.due.is_empty() {
+        lines.push(match only {
+            Some(id) => format!("{id:08x} was not updated"),
+            None => "no node is behind this image".to_owned(),
+        });
+    }
+    Ok(Plan {
+        lines,
+        due: choice.due,
+        product: signed.product,
+        version: signed.version,
+    })
 }
 
 /// Why a step stopped: a transfer that failed, or a port that did.

@@ -16,7 +16,8 @@ tools/mesh.sh daemon build). Another build takes the same flags:
     .venv/bin/python tools/tests/panel_contract.py --panel-command 'path/to/tallowd panel --preview'
 
 It also checks /devices and GET /api/mesh/map, with the map's stale states, read
-from a mesh-map.json the script seeds, and /traffic with its log and layout.
+from a mesh-map.json the script seeds, /traffic with its log and layout, /ota
+(the firmware page linked from /traffic), and /agent.
 
 Skipped, because preview cannot reach them:
 
@@ -311,7 +312,7 @@ def unauthenticated(client: Client) -> None:
     text_has("GET /", payload, 'action="/login"')
     text_lacks("GET /", payload, "Everything here stays in the house.")
 
-    for path in ("/lights", "/cams", "/settings"):
+    for path in ("/lights", "/cams", "/exterior", "/printer", "/settings", "/agent"):
         status, payload, headers = client.call("GET", path, auth=False)
         redirect(f"GET {path}", status, payload, headers, "/login")
 
@@ -350,7 +351,7 @@ def forged_cookies(client: Client, token: str) -> None:
         for method, path in AUTH_ROUTES:
             status, payload, headers = client.call(method, path, auth=False, extra=cookie)
             check_eq(f"{method} {path} cookie {label}", detail(f"{method} {path}", status, payload, headers, 401), "login")
-        for path in ("/lights", "/cams", "/settings"):
+        for path in ("/lights", "/cams", "/exterior", "/printer", "/settings", "/agent"):
             status, payload, headers = client.call("GET", path, auth=False, extra=cookie)
             redirect(f"GET {path} cookie {label}", status, payload, headers, "/login")
 
@@ -413,6 +414,7 @@ def pages(client: Client, title: str) -> None:
     check_eq("GET / authed content-type", headers.get("content-type"), "text/html; charset=utf-8")
     text_has("GET / authed", payload, "Everything here stays in the house.")
     text_has("GET / authed", payload, f"<strong>{shown}</strong>")
+    text_has("GET / authed", payload, 'href="/agent"')
     text_lacks("GET / authed", payload, 'name="password"')
 
     status, payload, headers = client.call("GET", "/lights")
@@ -425,16 +427,50 @@ def pages(client: Client, title: str) -> None:
     check_eq("GET /cams status", status, 200)
     check_eq("GET /cams content-type", headers.get("content-type"), "text/html; charset=utf-8")
     text_has("GET /cams", payload, f"<title>{html.escape(title)}</title>")
+    text_has("GET /cams", payload, 'data-place=""')
+
+    status, payload, headers = client.call("GET", "/exterior")
+    check_eq("GET /exterior status", status, 200)
+    check_eq("GET /exterior content-type", headers.get("content-type"), "text/html; charset=utf-8")
+    text_has("GET /exterior", payload, "<h1>Exterior</h1>")
+    text_has("GET /exterior", payload, "Nothing is saved")
+    text_has("GET /exterior", payload, 'data-place="exterior"')
+
+    status, payload, headers = client.call("GET", "/printer")
+    check_eq("GET /printer status", status, 200)
+    check_eq("GET /printer content-type", headers.get("content-type"), "text/html; charset=utf-8")
+    text_has("GET /printer", payload, "<h1>Printer</h1>")
+    text_has("GET /printer", payload, "Nothing is saved")
+    text_has("GET /printer", payload, 'data-place="printer"')
 
     status, payload, headers = client.call("GET", "/settings")
     check_eq("GET /settings status", status, 200)
     check_eq("GET /settings content-type", headers.get("content-type"), "text/html; charset=utf-8")
     text_has("GET /settings", payload, "<title>Settings</title>")
     text_has("GET /settings", payload, IOT_NET)
-    for path in ("/", "/lights", "/cams", "/settings"):
+
+    status, payload, headers = client.call("GET", "/agent")
+    check_eq("GET /agent status", status, 200)
+    check_eq("GET /agent content-type", headers.get("content-type"), "text/html; charset=utf-8")
+    text_has("GET /agent", payload, "<title>agent</title>")
+    text_has("GET /agent", payload, "/agent/pty")
+    text_has("GET /agent", payload, "opacity: 0.01")
+    text_has("GET /agent", payload, "margin: 0")
+    text_lacks("GET /agent", payload, "panel.css")
+    text_lacks("GET /agent", payload, "<h1")
+    text_lacks("GET /agent", payload, "innerHTML")
+
+    status, payload, headers = client.call("GET", "/agent/pty", auth=False)
+    check_eq("GET /agent/pty no cookie", detail("GET /agent/pty", status, payload, headers, 401), "login")
+    status, payload, headers = client.call("GET", "/vendor/xterm.mjs")
+    check_eq("GET /vendor/xterm.mjs status", status, 200)
+    check_eq("GET /vendor/xterm.mjs content-type", headers.get("content-type"), "application/javascript; charset=utf-8")
+    text_has("GET /vendor/xterm.mjs", payload, "Terminal")
+
+    for path in ("/", "/lights", "/cams", "/exterior", "/printer", "/settings", "/agent"):
         status, payload, headers = client.call("GET", path)
         check_eq(f"GET {path} status", status, 200)
-        for marker in ("__CAMS_TITLE__", "__IOT_NET__", "__PHONE_HOME__"):
+        for marker in ("__CAMS_TITLE__", "__CAM_PLACE__", "__IOT_NET__", "__PHONE_HOME__"):
             text_lacks(f"GET {path}", payload, marker)
         text_lacks(f"GET {path}", payload, CAMS_TITLE)
 
@@ -848,6 +884,8 @@ def logout(client: Client) -> None:
     check_eq("GET /api/state after logout", detail("GET /api/state logged out", status, payload, headers, 401), "login")
     status, payload, headers = client.call("GET", "/lights", auth=False)
     redirect("GET /lights after logout", status, payload, headers, "/login")
+    status, payload, headers = client.call("GET", "/agent", auth=False)
+    redirect("GET /agent after logout", status, payload, headers, "/login")
 
 
 def socket_is_private(sock_path: str) -> None:
@@ -954,7 +992,14 @@ def agent_socket(sock_path: str, cookie: str) -> None:
     missing = [
         ("GET", "/lights"),
         ("GET", "/cams"),
+        ("GET", "/exterior"),
+        ("GET", "/printer"),
         ("GET", "/settings"),
+        ("GET", "/agent"),
+        ("GET", "/agent/pty"),
+        ("GET", "/vendor/xterm.mjs"),
+        ("GET", "/vendor/xterm.css"),
+        ("GET", "/vendor/xterm-addon-fit.mjs"),
         ("GET", "/panel.css"),
         ("GET", "/api/cams"),
         ("GET", "/api/cams/status"),
@@ -1091,7 +1136,11 @@ def devices_routes(client: Client, sock_path: str, data_dir: Path) -> None:
     body = map_document(client)
     check_eq("a fresh map is live", body.get("stale"), False)
     check_eq("a fresh map's nodes", body.get("nodes"), fresh["nodes"])
-    check_eq("a fresh map's devices", body.get("devices"), fresh["devices"])
+    # The panel adds a label. With no identity, resolved name, or air name, that
+    # label is the cute name of this address.
+    expected_devices = json.loads(json.dumps(fresh["devices"]))
+    expected_devices["41:22:13:00:00:01 ble-random"]["label"] = "Peppy Lark"
+    check_eq("a fresh map's devices", body.get("devices"), expected_devices)
     check("a fresh map's age is small", isinstance(body.get("age_s"), int) and 0 <= body["age_s"] <= 5, body)
 
     write_map(map_file, json.dumps(fresh).encode(), time.time() - 120)
@@ -1127,7 +1176,13 @@ def traffic_routes(client: Client, sock_path: str, data_dir: Path) -> None:
     check_eq("GET /traffic content-type", headers.get("content-type"), "text/html; charset=utf-8")
     text_has("GET /traffic", payload, "<title>Traffic</title>")
     text_has("GET /traffic", payload, TRAFFIC_API)
+    text_has("GET /traffic", payload, 'href="/ota"')
     text_lacks("GET /traffic", payload, "innerHTML")
+
+    status, payload, headers = client.call("GET", "/ota")
+    check_eq("GET /ota status", status, 200)
+    text_has("GET /ota", payload, "<title>Firmware update</title>")
+    text_lacks("GET /ota", payload, "innerHTML")
 
     status, payload, _headers = client.call("GET", "/")
     text_has("GET / traffic tile", payload, 'href="/traffic"')

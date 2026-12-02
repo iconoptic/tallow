@@ -81,10 +81,59 @@ impl Default for Tuning {
     }
 }
 
+/// Which page a cam is on. `Cams` is the cameras page, and is what a row with no
+/// `place` means. The stored file names the other two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Place {
+    #[default]
+    Cams,
+    Exterior,
+    Printer,
+}
+
+impl Place {
+    /// The word in `cams.json` and in the API. `None` for the cameras page, which has no word.
+    pub fn word(self) -> Option<&'static str> {
+        match self {
+            Place::Cams => None,
+            Place::Exterior => Some("exterior"),
+            Place::Printer => Some("printer"),
+        }
+    }
+}
+
+/// Where a cam's stream comes from.
+///
+/// `Node` is a tallow S3 cam on `tallow-iot`, which serves MJPEG at `/` on its
+/// own port. `Crowsnest` is a USB webcam on the printer's Pi, which Crowsnest
+/// serves through the Pi's nginx at a fixed path on port 80. The Pi is on the
+/// house LAN, not on `tallow-iot`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Via {
+    #[default]
+    Node,
+    Crowsnest,
+}
+
+impl Via {
+    /// The word in `cams.json`. `None` for a node, which has no word.
+    pub fn word(self) -> Option<&'static str> {
+        match self {
+            Via::Node => None,
+            Via::Crowsnest => Some("crowsnest"),
+        }
+    }
+}
+
+/// The stream's path on the Pi's nginx. Fixed: an inventory cannot choose another.
+const CROWSNEST_PATH: &str = "/webcam/?action=stream";
+const CROWSNEST_PORT: u16 = 80;
+
 /// One cam. `address` is a host; the ports are the stream port and the node's API port.
 ///
 /// `rotation` is how the cameras page turns the picture (0, 90, 180, or 270).
-/// It is not part of equality: the stream hub is the same cam either way.
+/// `place` is which page shows it. Neither is part of equality: the stream hub
+/// is the same cam either way.
 #[derive(Debug, Clone)]
 pub struct Cam {
     pub id: String,
@@ -93,6 +142,8 @@ pub struct Cam {
     pub port: u16,
     pub node_port: u16,
     pub rotation: u16,
+    pub place: Place,
+    pub via: Via,
 }
 
 impl PartialEq for Cam {
@@ -102,6 +153,7 @@ impl PartialEq for Cam {
             && self.address == other.address
             && self.port == other.port
             && self.node_port == other.node_port
+            && self.via == other.via
     }
 }
 
@@ -114,6 +166,7 @@ impl Hash for Cam {
         self.address.hash(state);
         self.port.hash(state);
         self.node_port.hash(state);
+        self.via.hash(state);
     }
 }
 
@@ -127,6 +180,8 @@ impl Cam {
             port: STREAM_PORT,
             node_port: NODE_PORT,
             rotation: 0,
+            place: Place::Cams,
+            via: Via::Node,
         }
     }
 
@@ -213,6 +268,13 @@ fn on_iot_net(address: Ipv4Addr) -> bool {
         && address != AP_ADDR
 }
 
+/// The guard for a webcam behind Crowsnest: a house LAN address (192.168.0.0/16).
+/// `tallow-iot` is a different guard, and the AP is never a webcam.
+fn on_house_lan(address: Ipv4Addr) -> bool {
+    let octets = address.octets();
+    octets[0] == 192 && octets[1] == 168
+}
+
 fn sorted_extra<'a>(keys: impl Iterator<Item = &'a String>, allowed: &[&str]) -> String {
     let mut extra: Vec<&String> = keys
         .filter(|key| !allowed.contains(&key.as_str()))
@@ -259,7 +321,10 @@ pub fn parse_inventory(
         let object = entry
             .as_object()
             .ok_or_else(|| invalid(format!("{where_}: each cam is an object")))?;
-        let extra = sorted_extra(object.keys(), &["id", "name", "address", "rotation"]);
+        let extra = sorted_extra(
+            object.keys(),
+            &["id", "name", "address", "rotation", "place", "via"],
+        );
         if !extra.is_empty() {
             return Err(invalid(format!("{where_}: unknown fields: {extra}")));
         }
@@ -291,10 +356,24 @@ pub fn parse_inventory(
         let address: IpAddr = text
             .parse()
             .map_err(|_| invalid(format!("{where_}: {id} needs an IPv4 address")))?;
-        let must_be_node = || invalid(format!("{where_}: {id} must be a node on 10.87.0.0/24"));
-        let address = match address {
-            IpAddr::V4(address) if on_iot_net(address) => address,
-            _ => return Err(must_be_node()),
+        let via = match object.get("via") {
+            None => Via::Node,
+            Some(Value::String(text)) if text == "crowsnest" => Via::Crowsnest,
+            _ => return Err(invalid(format!("{where_}: {id} via is crowsnest"))),
+        };
+        let address = match (via, address) {
+            (Via::Node, IpAddr::V4(address)) if on_iot_net(address) => address,
+            (Via::Crowsnest, IpAddr::V4(address)) if on_house_lan(address) => address,
+            (Via::Node, _) => {
+                return Err(invalid(format!(
+                    "{where_}: {id} must be a node on 10.87.0.0/24"
+                )))
+            }
+            (Via::Crowsnest, _) => {
+                return Err(invalid(format!(
+                "{where_}: {id} must be a house LAN address (192.168.0.0/16) when via is crowsnest"
+            )))
+            }
         };
         let rotation = match object.get("rotation") {
             None => 0,
@@ -307,13 +386,29 @@ pub fn parse_inventory(
                 }
             },
         };
+        let place = match object.get("place") {
+            None => Place::Cams,
+            Some(Value::String(text)) if text == "exterior" => Place::Exterior,
+            Some(Value::String(text)) if text == "printer" => Place::Printer,
+            _ => {
+                return Err(invalid(format!(
+                    "{where_}: {id} place is exterior or printer"
+                )))
+            }
+        };
+        let (port, node_port) = match via {
+            Via::Node => (STREAM_PORT, NODE_PORT),
+            Via::Crowsnest => (CROWSNEST_PORT, CROWSNEST_PORT),
+        };
         cams.push(Cam {
             id,
             name: py_strip(&name).to_owned(),
             address: address.to_string(),
-            port: STREAM_PORT,
-            node_port: NODE_PORT,
+            port,
+            node_port,
             rotation,
+            place,
+            via,
         });
     }
     Ok((title, cams))
@@ -392,6 +487,10 @@ struct CamDocument<'a> {
     address: &'a str,
     #[serde(skip_serializing_if = "rotation_is_upright")]
     rotation: u16,
+    #[serde(rename = "place", skip_serializing_if = "Option::is_none")]
+    place: Option<&'a str>,
+    #[serde(rename = "via", skip_serializing_if = "Option::is_none")]
+    via: Option<&'a str>,
 }
 
 fn rotation_is_upright(degrees: &u16) -> bool {
@@ -430,6 +529,8 @@ pub fn save_inventory(path: &Path, raw: &Value) -> Result<(String, Vec<Cam>), In
                 name: &cam.name,
                 address: &cam.address,
                 rotation: cam.rotation,
+                place: cam.place.word(),
+                via: cam.via.word(),
             })
             .collect(),
     };
@@ -677,8 +778,14 @@ pub async fn dial_with(cam: &Cam, tuning: &Tuning) -> Result<Upstream, CamDown> 
     };
     let mut reader = BufReader::new(stream);
     // Dropping `reader` on any return below closes the socket, so a cancelled dial leaves no request queued.
+    // Crowsnest's nginx chunk-encodes a stream for an HTTP/1.1 client, and the frame
+    // reader wants the bare multipart body, so a webcam is asked in HTTP/1.0.
+    let (path, version) = match cam.via {
+        Via::Node => ("/", "1.1"),
+        Via::Crowsnest => (CROWSNEST_PATH, "1.0"),
+    };
     let request = format!(
-        "GET / HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        "GET {path} HTTP/{version}\r\nHost: {}\r\nConnection: close\r\n\r\n",
         cam.address
     );
     if let Err(error) = reader.get_mut().write_all(request.as_bytes()).await {
@@ -1516,6 +1623,14 @@ mod tests {
                 json!({"cams": [{"id": "den", "address": "::1"}]}),
                 "cameras: den must be a node on 10.87.0.0/24",
             ),
+            (
+                json!({"cams": [{"id": "den", "address": "10.87.0.21", "place": "yard"}]}),
+                "cameras: den place is exterior or printer",
+            ),
+            (
+                json!({"cams": [{"id": "den", "address": "10.87.0.21", "place": "interior"}]}),
+                "cameras: den place is exterior or printer",
+            ),
         ];
         for (raw, expected) in cases {
             assert_eq!(invalid_message(&raw), expected);
@@ -1528,6 +1643,19 @@ mod tests {
         assert_eq!(title, DEFAULT_TITLE);
         assert_eq!(cams[0].address, "10.87.0.2");
         assert_eq!(cams[0].name, "den", "the name defaults to the id");
+        assert_eq!(cams[0].place, Place::Cams);
+        let (_title, marked) = parse_inventory(
+            &json!({"cams": [{"id": "yard", "address": "10.87.0.24", "place": "exterior"}]}),
+            None,
+        )
+        .expect("exterior is a place");
+        assert_eq!(marked[0].place, Place::Exterior);
+        let (_title, printer) = parse_inventory(
+            &json!({"cams": [{"id": "bench", "address": "10.87.0.21", "place": "printer"}]}),
+            None,
+        )
+        .expect("printer is a place");
+        assert_eq!(printer[0].place, Place::Printer);
     }
 
     #[test]
@@ -1872,6 +2000,89 @@ mod tests {
             requests,
             vec![b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".to_vec()]
         );
+    }
+
+    #[tokio::test]
+    async fn a_crowsnest_webcam_is_asked_in_http_1_0_at_its_fixed_path() {
+        let fake = Fake::spawn(STREAM, false, false, None).await;
+        let mut cam = fake.cam();
+        cam.via = Via::Crowsnest;
+        let _upstream = dial(&cam).await.expect("dial");
+        let requests = lock(&fake.state.requests).clone();
+        assert_eq!(
+            requests,
+            vec![
+                b"GET /webcam/?action=stream HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+                    .to_vec()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_webcam_behind_crowsnest_takes_a_house_lan_address_and_the_nginx_port() {
+        let raw = json!({"cams": [{
+            "id": "printer-usb", "name": "Printer USB", "address": "192.168.86.50",
+            "place": "printer", "via": "crowsnest"
+        }]});
+        let (_title, cams) = parse_inventory(&raw, None).expect("a webcam");
+        assert_eq!(cams[0].via, Via::Crowsnest);
+        assert_eq!((cams[0].port, cams[0].node_port), (80, 80));
+        assert_eq!(cams[0].place, Place::Printer);
+
+        let refuse = |address: &str, via: Option<&str>| {
+            let mut entry = json!({"id": "x", "address": address});
+            if let Some(via) = via {
+                entry["via"] = json!(via);
+            }
+            invalid_message(&json!({"cams": [entry]}))
+        };
+        // The LAN address is only for a webcam; a node still has to be on tallow-iot.
+        assert_eq!(
+            refuse("192.168.86.50", None),
+            "cameras: x must be a node on 10.87.0.0/24"
+        );
+        // A webcam cannot be pointed at tallow-iot, loopback, other private ranges, or the internet.
+        for address in [
+            "10.87.0.21",
+            "127.0.0.1",
+            "10.0.0.5",
+            "172.16.0.1",
+            "8.8.8.8",
+        ] {
+            assert_eq!(
+                refuse(address, Some("crowsnest")),
+                "cameras: x must be a house LAN address (192.168.0.0/16) when via is crowsnest",
+                "{address}"
+            );
+        }
+        assert_eq!(
+            refuse("192.168.86.50", Some("http")),
+            "cameras: x via is crowsnest"
+        );
+        // An inventory cannot choose the port or path.
+        assert_eq!(
+            invalid_message(&json!({"cams": [{
+                "id": "x", "address": "192.168.86.50", "via": "crowsnest", "path": "/etc"
+            }]})),
+            "cameras: unknown fields: path"
+        );
+    }
+
+    #[test]
+    fn a_webcam_survives_a_save_and_a_reload() {
+        let dir = std::env::temp_dir().join(format!("tallow-cams-via-{}", std::process::id()));
+        let path = dir.join("cams.json");
+        let raw = json!({"cams": [
+            {"id": "printer-cam-0", "address": "10.87.0.21", "place": "printer"},
+            {"id": "printer-usb", "address": "192.168.86.50", "place": "printer", "via": "crowsnest"},
+        ]});
+        save_inventory(&path, &raw).expect("saved");
+        let text = std::fs::read_to_string(&path).expect("file");
+        assert_eq!(text.matches("\"via\"").count(), 1, "a node has no via word");
+        let (_title, cams) = load_inventory(&path).expect("loaded");
+        assert_eq!(cams[0].via, Via::Node);
+        assert_eq!(cams[1].via, Via::Crowsnest);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

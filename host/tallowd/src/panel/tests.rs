@@ -647,6 +647,11 @@ async fn the_menu_leads_to_the_lights_the_cams_and_settings() {
     let page = text(&body);
     assert!(page.contains(r#"href="/lights""#));
     assert!(page.contains(r#"href="/cams""#));
+    assert!(page.contains(r#"href="/exterior""#));
+    assert!(page.contains("<strong>Exterior</strong>"));
+    assert!(page.contains(r#"href="/printer""#));
+    assert!(page.contains("<strong>Printer</strong>"));
+    assert!(page.contains(r#"href="/agent""#));
     assert!(page.contains(r#"href="/settings""#));
     assert!(page.contains("<strong>Cameras</strong>"));
 
@@ -677,7 +682,43 @@ async fn the_menu_leads_to_the_lights_the_cams_and_settings() {
     let page = text(&body);
     assert!(page.contains("Nothing is saved"));
     assert!(page.contains("<h1>Cameras</h1>"));
+    assert!(page.contains("data-place=\"\""));
+    assert!(!page.contains("__CAM_PLACE__"));
     assert!(page.contains(r#"href="/settings""#));
+
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/exterior",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    let page = text(&body);
+    assert!(page.contains("<h1>Exterior</h1>"));
+    assert!(page.contains("Nothing is saved"));
+    assert!(page.contains("data-place=\"exterior\""));
+    assert!(!page.contains("__CAM_PLACE__"));
+
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/printer",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    let page = text(&body);
+    assert!(page.contains("<h1>Printer</h1>"));
+    assert!(page.contains("Nothing is saved"));
+    assert!(page.contains("data-place=\"printer\""));
+    assert!(!page.contains("__CAM_PLACE__"));
 
     let (status, _, body) = send(
         &panel,
@@ -692,6 +733,7 @@ async fn the_menu_leads_to_the_lights_the_cams_and_settings() {
     assert_eq!(status, 200);
     let page = text(&body);
     assert!(page.contains("Log out"));
+    assert!(page.contains("<h2>Exterior</h2>"));
     assert!(page.contains("10.87.0.0/24"));
     assert!(!page.contains("__IOT_NET__"));
     assert!(!page.contains("__CAMS_TITLE__"));
@@ -705,7 +747,14 @@ async fn without_the_cookie_pages_go_to_login() {
     let (status, _, body) = send(&panel, "GET", "/", Channel::Lan, None, None, b"").await;
     assert_eq!(status, 200);
     assert!(text(&body).contains("Unlock"));
-    for path in ["/lights", "/cams", "/settings"] {
+    for path in [
+        "/lights",
+        "/cams",
+        "/exterior",
+        "/printer",
+        "/settings",
+        "/agent",
+    ] {
         let (status, headers, _) = send(&panel, "GET", path, Channel::Lan, None, None, b"").await;
         assert_eq!(status, 303, "{path}");
         assert_eq!(
@@ -714,7 +763,12 @@ async fn without_the_cookie_pages_go_to_login() {
             "{path}"
         );
     }
-    for path in ["/api/cams", "/cams/den/stream", "/api/settings/cameras"] {
+    for path in [
+        "/api/cams",
+        "/cams/den/stream",
+        "/api/settings/cameras",
+        "/agent/pty",
+    ] {
         let (status, _, _) = send(&panel, "GET", path, Channel::Lan, None, None, b"").await;
         assert_eq!(status, 401, "{path}");
     }
@@ -728,8 +782,20 @@ async fn the_agent_socket_sees_no_menu_and_no_cams() {
     let panel = panel_in(&dir, vec![Cam::new("den", "Den", "10.87.0.21")], None, true);
     for path in [
         "/lights",
+        "/cync",
+        "/api/cync",
+        "/api/cync/lan",
+        "/ota",
+        "/api/ota",
         "/cams",
+        "/exterior",
+        "/printer",
         "/settings",
+        "/agent",
+        "/agent/pty",
+        "/vendor/xterm.mjs",
+        "/vendor/xterm.css",
+        "/vendor/xterm-addon-fit.mjs",
         "/panel.css",
         "/api/cams",
         "/cams/den/stream",
@@ -780,6 +846,374 @@ async fn the_agent_socket_sees_no_menu_and_no_cams() {
         let text = route.as_str().unwrap_or("");
         text.contains("cam") || text.contains("lights") || text.contains("settings")
     }));
+}
+
+#[tokio::test]
+async fn the_agent_page_is_the_terminal_with_a_bar() {
+    let dir = TempDir::new("agent-page");
+    let panel = panel_in(&dir, Vec::new(), None, true);
+    let cookie = browser();
+    let (status, _, body) = send(&panel, "GET", "/", Channel::Lan, None, Some(&cookie), b"").await;
+    assert_eq!(status, 200);
+    assert!(text(&body).contains(r#"href="/agent""#));
+    assert!(text(&body).contains("The chat, and nothing else."));
+
+    let (status, headers, body) = send(
+        &panel,
+        "GET",
+        "/agent",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).map(|v| v.as_bytes()),
+        Some(&b"text/html; charset=utf-8"[..])
+    );
+    let page = text(&body);
+    assert!(page.contains("<title>agent</title>"));
+    assert!(page.contains("/agent/pty"));
+    assert!(page.contains(r#"id="hwbtn""#));
+    assert!(page.contains("opacity: 0.01"));
+    assert!(page.contains("margin: 0"));
+    assert!(page.contains("border: 0"));
+    assert!(!page.contains("panel.css"));
+    assert!(!page.contains("<h1"));
+    assert!(!page.contains("innerHTML"));
+
+    let (status, headers, _) = send(&panel, "GET", "/agent", Channel::Lan, None, None, b"").await;
+    assert_eq!(status, 303);
+    assert_eq!(
+        headers.get(header::LOCATION).map(|v| v.as_bytes()),
+        Some(&b"/login"[..])
+    );
+    let (status, _, _) = send(
+        &panel,
+        "GET",
+        "/agent",
+        Channel::Lan,
+        Some(HERMES),
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 303);
+
+    let (status, _, body) = send(&panel, "GET", "/agent/pty", Channel::Lan, None, None, b"").await;
+    assert_eq!(status, 401);
+    assert_eq!(body, br#"{"detail":"login"}"#);
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/agent/pty",
+        Channel::Lan,
+        Some(HERMES),
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 401);
+    assert_eq!(body, br#"{"detail":"login"}"#);
+    for path in ["/agent", "/agent/pty", "/vendor/xterm.mjs"] {
+        let (status, _, body) =
+            send(&panel, "GET", path, Channel::Agent, Some(HERMES), None, b"").await;
+        assert_eq!(status, 404, "{path}");
+        assert_eq!(body, br#"{"detail":"not found"}"#, "{path}");
+    }
+
+    let (status, headers, body) = send(
+        &panel,
+        "GET",
+        "/vendor/xterm.mjs",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).map(|v| v.as_bytes()),
+        Some(&b"application/javascript; charset=utf-8"[..])
+    );
+    assert!(text(&body).contains("Terminal"));
+    let (status, _, _) = send(
+        &panel,
+        "GET",
+        "/vendor/xterm.mjs",
+        Channel::Lan,
+        None,
+        None,
+        b"",
+    )
+    .await;
+    assert_eq!(status, 401);
+}
+
+#[tokio::test]
+async fn a_new_agent_socket_replaces_the_running_command() {
+    let dir = TempDir::new("agent-pty");
+    let panel = panel_in(&dir, Vec::new(), None, true);
+    panel.agent.set_command("cat", &[]);
+    let addr = serve_panel(panel).await;
+    let cookie = browser();
+
+    let mut first = AgentSock::open(addr, &cookie).await;
+    first.send(1, br#"{"cols":80,"rows":24}"#).await;
+    first.send(2, b"alpha\n").await;
+    let echoed = first.until(b"alpha").await;
+    assert!(
+        echoed.windows(5).any(|window| window == b"alpha"),
+        "{echoed:?}"
+    );
+
+    let mut second = AgentSock::open(addr, &cookie).await;
+    second.send(1, br#"{"cols":40,"rows":12}"#).await;
+    second.send(2, b"beta\n").await;
+    let echoed = second.until(b"beta").await;
+    assert!(
+        echoed.windows(4).any(|window| window == b"beta"),
+        "{echoed:?}"
+    );
+
+    if first.send_quiet(2, b"nope\n").await {
+        let extra = first.collect_for(Duration::from_millis(500)).await;
+        assert!(
+            !extra.windows(4).any(|window| window == b"nope"),
+            "{extra:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn stats_viewers_do_not_displace_each_other_and_the_fifth_is_refused() {
+    let dir = TempDir::new("stats-pty");
+    let panel = panel_in(&dir, Vec::new(), None, true);
+    panel.agent_stats.set_command("cat", &[]);
+    let addr = serve_panel(panel).await;
+    let cookie = browser();
+
+    let mut socks = Vec::new();
+    for i in 0..4 {
+        let mut sock = AgentSock::open_at(addr, &cookie, "/agent/stats").await;
+        sock.send(1, br#"{"cols":80,"rows":24}"#).await;
+        let word = format!("viewer{i}");
+        sock.send(2, format!("{word}\n").as_bytes()).await;
+        let echoed = sock.until(word.as_bytes()).await;
+        assert!(
+            echoed.windows(word.len()).any(|w| w == word.as_bytes()),
+            "{echoed:?}"
+        );
+        socks.push(sock);
+    }
+    // Every earlier viewer is still running after later ones joined.
+    for (i, sock) in socks.iter_mut().enumerate() {
+        let word = format!("again{i}");
+        sock.send(2, format!("{word}\n").as_bytes()).await;
+        let echoed = sock.until(word.as_bytes()).await;
+        assert!(
+            echoed.windows(word.len()).any(|w| w == word.as_bytes()),
+            "{echoed:?}"
+        );
+    }
+
+    let mut fifth = AgentSock::open_at(addr, &cookie, "/agent/stats").await;
+    let said = fifth.until(b"too many stats viewers").await;
+    assert!(
+        said.windows(22).any(|w| w == b"too many stats viewers"),
+        "{said:?}"
+    );
+    assert!(
+        fifth.next_data().await.is_none(),
+        "closed after the message"
+    );
+
+    // The refusal killed nobody.
+    let sock = &mut socks[0];
+    sock.send(2, b"still\n").await;
+    let echoed = sock.until(b"still").await;
+    assert!(echoed.windows(5).any(|w| w == b"still"), "{echoed:?}");
+
+    // A freed seat is reusable.
+    let gone = socks.pop().expect("a socket");
+    drop(gone);
+    let mut again = None;
+    for _ in 0..50 {
+        let mut sock = AgentSock::open_at(addr, &cookie, "/agent/stats").await;
+        sock.send(1, br#"{"cols":80,"rows":24}"#).await;
+        sock.send(2, b"seat\n").await;
+        let data = sock.collect_for(Duration::from_millis(300)).await;
+        if data.windows(4).any(|w| w == b"seat") {
+            again = Some(sock);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(again.is_some(), "a seat frees when a viewer leaves");
+}
+
+struct Taken {
+    opcode: u8,
+    payload: Vec<u8>,
+    consumed: usize,
+}
+
+fn client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mask = [0x11, 0x22, 0x33, 0x44];
+    let mut frame = Vec::new();
+    frame.push(0x80 | opcode);
+    let len = payload.len();
+    assert!(len < 126, "a test frame stays in one length byte");
+    frame.push(0x80 | len as u8);
+    frame.extend_from_slice(&mask);
+    for (index, byte) in payload.iter().enumerate() {
+        frame.push(byte ^ mask[index % 4]);
+    }
+    frame
+}
+
+fn take_frame(buf: &[u8]) -> Option<Taken> {
+    if buf.len() < 2 {
+        return None;
+    }
+    assert_eq!(buf[1] & 0x80, 0, "a server frame is not masked");
+    let len = (buf[1] & 0x7f) as usize;
+    assert_ne!(len, 127, "a test frame is not this long");
+    let start = if len == 126 {
+        if buf.len() < 4 {
+            return None;
+        }
+        4
+    } else {
+        2
+    };
+    let len = if len == 126 {
+        u16::from_be_bytes([buf[2], buf[3]]) as usize
+    } else {
+        len
+    };
+    if buf.len() < start + len {
+        return None;
+    }
+    Some(Taken {
+        opcode: buf[0] & 0x0f,
+        payload: buf[start..start + len].to_vec(),
+        consumed: start + len,
+    })
+}
+
+struct AgentSock {
+    socket: TcpStream,
+    buf: Vec<u8>,
+}
+
+impl AgentSock {
+    async fn open(addr: SocketAddr, cookie: &str) -> Self {
+        Self::open_at(addr, cookie, "/agent/pty").await
+    }
+
+    async fn open_at(addr: SocketAddr, cookie: &str, path: &str) -> Self {
+        let mut socket = TcpStream::connect(addr).await.expect("connect");
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nCookie: tallow_panel={cookie}\r\n\r\n"
+        );
+        socket
+            .write_all(request.as_bytes())
+            .await
+            .expect("the handshake");
+        let mut sock = Self {
+            socket,
+            buf: Vec::new(),
+        };
+        while !sock.buf.windows(4).any(|window| window == b"\r\n\r\n") {
+            sock.read_some().await;
+        }
+        let at = sock
+            .buf
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("the upgrade headers")
+            + 4;
+        let head = String::from_utf8_lossy(&sock.buf[..at]).into_owned();
+        assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+        sock.buf.drain(..at);
+        sock
+    }
+
+    async fn read_some(&mut self) {
+        let mut tmp = [0u8; 2048];
+        let read = tokio::time::timeout(Duration::from_secs(5), self.socket.read(&mut tmp))
+            .await
+            .expect("the socket answers")
+            .expect("read");
+        assert!(read > 0, "the socket closed");
+        self.buf.extend_from_slice(&tmp[..read]);
+    }
+
+    async fn send(&mut self, opcode: u8, payload: &[u8]) {
+        let frame = client_frame(opcode, payload);
+        self.socket.write_all(&frame).await.expect("send a frame");
+    }
+
+    async fn send_quiet(&mut self, opcode: u8, payload: &[u8]) -> bool {
+        let frame = client_frame(opcode, payload);
+        self.socket.write_all(&frame).await.is_ok()
+    }
+
+    async fn next_data(&mut self) -> Option<Vec<u8>> {
+        loop {
+            if let Some(frame) = take_frame(&self.buf) {
+                self.buf.drain(..frame.consumed);
+                if frame.opcode == 1 || frame.opcode == 2 {
+                    return Some(frame.payload);
+                }
+                if frame.opcode == 8 {
+                    return None;
+                }
+                continue;
+            }
+            self.read_some().await;
+        }
+    }
+
+    async fn until(&mut self, needle: &[u8]) -> Vec<u8> {
+        let mut data = Vec::new();
+        let reading = async {
+            while !data.windows(needle.len()).any(|window| window == needle) {
+                match self.next_data().await {
+                    Some(chunk) => data.extend(chunk),
+                    None => break,
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), reading)
+            .await
+            .expect("the terminal answers");
+        data
+    }
+
+    async fn collect_for(&mut self, budget: Duration) -> Vec<u8> {
+        let mut data = Vec::new();
+        let deadline = tokio::time::Instant::now() + budget;
+        while tokio::time::Instant::now() < deadline {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let mut tmp = [0u8; 2048];
+            match tokio::time::timeout(left, self.socket.read(&mut tmp)).await {
+                Ok(Ok(0)) | Err(_) | Ok(Err(_)) => break,
+                Ok(Ok(n)) => self.buf.extend_from_slice(&tmp[..n]),
+            }
+            while let Some(frame) = take_frame(&self.buf) {
+                self.buf.drain(..frame.consumed);
+                if frame.opcode == 1 || frame.opcode == 2 {
+                    data.extend(frame.payload);
+                }
+            }
+        }
+        data
+    }
 }
 
 #[tokio::test]
@@ -953,6 +1387,58 @@ async fn settings_saves_cameras_and_hides_addresses_everywhere_else() {
     )
     .await;
     assert!(text(&page).contains("<h1>A &amp; B</h1>"));
+
+    let both = json!({
+        "title": "A & B",
+        "cams": [
+            {"id": "porch", "name": "Porch", "address": "10.87.0.22"},
+            {"id": "yard", "name": "Yard", "address": "10.87.0.24", "place": "exterior"},
+            {"id": "bench", "name": "Bench", "address": "10.87.0.21", "place": "printer"}
+        ]
+    });
+    let (status, _, body) = send(
+        &panel,
+        "PUT",
+        "/api/settings/cameras",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        both.to_string().as_bytes(),
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    assert_eq!(
+        json_body(&body)["cams"],
+        json!([
+            {"id": "porch", "name": "Porch", "address": "10.87.0.22"},
+            {"id": "yard", "name": "Yard", "address": "10.87.0.24", "place": "exterior"},
+            {"id": "bench", "name": "Bench", "address": "10.87.0.21", "place": "printer"}
+        ])
+    );
+    let stored: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+    assert!(stored["cams"][0].get("place").is_none());
+    assert_eq!(stored["cams"][1]["place"], "exterior");
+    assert_eq!(stored["cams"][2]["place"], "printer");
+    let (_, _, body) = send(
+        &panel,
+        "GET",
+        "/api/cams",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(
+        json_body(&body)["cams"],
+        json!([
+            {"id": "porch", "name": "Porch"},
+            {"id": "yard", "name": "Yard", "place": "exterior"},
+            {"id": "bench", "name": "Bench", "place": "printer"}
+        ])
+    );
+    assert!(!text(&body).contains("10.87"));
 }
 
 #[tokio::test]
@@ -1725,4 +2211,960 @@ fn a_preview_without_a_password_file_refuses_and_reads_no_secret() {
         message.starts_with("--preview needs --password-file."),
         "{message}"
     );
+}
+
+/// A stand-in for tools/slice_stl.py: same arguments, canned JSON. It is plain `sh`, so the
+/// tests need neither a slicer nor Python in the build container.
+const STUB_TOOL: &str = r#"
+stl="$1"; shift
+mode=slice; out=; name=; sent=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --upload) mode=upload ;;
+    --out) shift; out="$1" ;;
+    --name=*) name="${1#--name=}" ;;
+    --send) sent=true ;;
+  esac
+  shift
+done
+if [ "$mode" = upload ]; then
+  base=$(basename "$stl")
+  case "$base" in
+    good*) echo "{\"ok\": true, \"gcode\": \"$stl\", \"errors\": [], \"warnings\": [], \"stats\": {\"uploaded_as\": \"$base\"}}" ;;
+    *) echo "{\"ok\": false, \"gcode\": \"$stl\", \"errors\": [\"bad file\"], \"warnings\": [], \"stats\": {}}" ;;
+  esac
+else
+  stem=$(printf '%s' "${name%.*}" | tr -c 'A-Za-z0-9._-' '_' | tr -s '_')
+  mkdir -p "$out"
+  path="$out/good-$stem.gcode"
+  echo "; gcode" > "$path"
+  bytes=$(wc -c < "$stl" | tr -d ' ')
+  echo "{\"ok\": true, \"gcode\": \"$path\", \"errors\": [], \"warnings\": [], \"stats\": {\"layers\": 3, \"sent\": $sent, \"stl_bytes\": $bytes}}"
+fi
+"#;
+
+fn slicing_panel(dir: &TempDir) -> Arc<Panel> {
+    let script = dir.path().join("stub_tool.sh");
+    std::fs::write(&script, STUB_TOOL).expect("write the stub tool");
+    let mut panel = panel_in(dir, Vec::new(), None, true);
+    Arc::get_mut(&mut panel).expect("one owner").slicer = Some(Arc::new(
+        super::slicer::Slicer::new(PathBuf::from("sh"), script, &dir.path().join("slicer")),
+    ));
+    panel
+}
+
+/// POST raw bytes with an explicit content type, as the Slice page does.
+async fn upload(
+    panel: &Arc<Panel>,
+    path: &str,
+    channel: Channel,
+    cookie: Option<&str>,
+    content_type: &str,
+    body: &[u8],
+) -> (u16, Vec<u8>) {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::CONTENT_TYPE, content_type);
+    if let Some(cookie) = cookie {
+        builder = builder.header(header::COOKIE, format!("tallow_panel={cookie}"));
+    }
+    let request = builder
+        .body(Body::from(body.to_vec()))
+        .expect("a valid request");
+    let response = routes::router(panel.clone(), channel)
+        .oneshot(request)
+        .await
+        .expect("the router does not fail");
+    let status = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("a finished body");
+    (status, bytes.to_vec())
+}
+
+#[tokio::test]
+async fn the_slice_page_needs_a_login_and_the_agent_socket_never_sees_it() {
+    let dir = TempDir::new("slice-page");
+    let panel = slicing_panel(&dir);
+    let cookie = browser();
+    let (status, headers, _) = send(&panel, "GET", "/slice", Channel::Lan, None, None, b"").await;
+    assert_eq!(status, 303);
+    assert_eq!(
+        headers.get(header::LOCATION).map(|v| v.as_bytes()),
+        Some(&b"/login"[..])
+    );
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/slice",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(text(&body).contains("Drop an STL"));
+    let (status, _, menu) = send(&panel, "GET", "/", Channel::Lan, None, Some(&cookie), b"").await;
+    assert_eq!(status, 200);
+    assert!(text(&menu).contains(r#"href="/slice""#));
+    let agents = dir.path().join("agents.json");
+    write_agents(&agents, &[("hermes", HERMES, ALL)]);
+    for path in ["/slice", "/api/slice/files", "/slice/files/x.gcode"] {
+        let (status, _, body) =
+            send(&panel, "GET", path, Channel::Agent, Some(HERMES), None, b"").await;
+        assert_eq!(status, 404, "{path}");
+        assert_eq!(body, br#"{"detail":"not found"}"#, "{path}");
+    }
+    let (status, body) = upload(
+        &panel,
+        "/api/slice?name=a.stl",
+        Channel::Agent,
+        None,
+        "application/octet-stream",
+        b"x",
+    )
+    .await;
+    assert_eq!(status, 404, "{}", text(&body));
+}
+
+#[tokio::test]
+async fn an_stl_is_sliced_listed_downloaded_and_sent() {
+    let dir = TempDir::new("slice-flow");
+    let panel = slicing_panel(&dir);
+    let cookie = browser();
+    let stl = vec![7u8; 1234];
+
+    let (status, body) = upload(
+        &panel,
+        "/api/slice?name=My%20Part%20v2.STL&send=1",
+        Channel::Lan,
+        Some(&cookie),
+        "application/octet-stream",
+        &stl,
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    let result = json_body(&body);
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["stats"]["stl_bytes"], 1234);
+    assert_eq!(result["stats"]["sent"], true);
+    let file = result["file"].as_str().expect("a file name").to_owned();
+    assert_eq!(file, "good-My_Part_v2.gcode");
+    assert_eq!(result["download"], format!("/slice/files/{file}"));
+    let leftovers: Vec<_> = std::fs::read_dir(dir.path().join("slicer/in"))
+        .expect("the upload folder")
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "the uploaded STL is deleted after the run"
+    );
+
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/api/slice/files",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(json_body(&body)["files"][0]["name"], file);
+
+    let (status, headers, body) = send(
+        &panel,
+        "GET",
+        &format!("/slice/files/{file}"),
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(text(&body), "; gcode\n");
+    assert!(headers
+        .get(header::CONTENT_DISPOSITION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("attachment")));
+
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/slice/send",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        json!({"name": file}).to_string().as_bytes(),
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    assert_eq!(json_body(&body)["ok"], true);
+    assert_eq!(json_body(&body)["stats"]["uploaded_as"], file);
+}
+
+#[tokio::test]
+async fn slice_requests_are_refused_unless_they_are_what_the_page_sends() {
+    let dir = TempDir::new("slice-refuse");
+    let panel = slicing_panel(&dir);
+    let cookie = browser();
+    let ok_type = "application/octet-stream";
+    let (status, _) = upload(
+        &panel,
+        "/api/slice?name=a.stl",
+        Channel::Lan,
+        None,
+        ok_type,
+        b"x",
+    )
+    .await;
+    assert_eq!(status, 401, "no cookie");
+    let (status, _) = upload(
+        &panel,
+        "/api/slice?name=a.stl",
+        Channel::Lan,
+        Some(&cookie),
+        "text/plain",
+        b"x",
+    )
+    .await;
+    assert_eq!(status, 415, "a form post cannot send this");
+    let (status, _) = upload(
+        &panel,
+        "/api/slice?name=a.txt",
+        Channel::Lan,
+        Some(&cookie),
+        ok_type,
+        b"x",
+    )
+    .await;
+    assert_eq!(status, 400, "only .stl");
+    let (status, _) = upload(
+        &panel,
+        "/api/slice",
+        Channel::Lan,
+        Some(&cookie),
+        ok_type,
+        b"x",
+    )
+    .await;
+    assert_eq!(status, 400, "a name is required");
+
+    // Nothing but names this page made can be downloaded or sent.
+    for name in [
+        "notes.txt",
+        "..%2Fsecret.gcode",
+        "%2E%2E%2Fx.gcode",
+        ".hidden.gcode",
+        "missing.gcode",
+    ] {
+        let (status, _, _) = send(
+            &panel,
+            "GET",
+            &format!("/slice/files/{name}"),
+            Channel::Lan,
+            None,
+            Some(&cookie),
+            b"",
+        )
+        .await;
+        assert_eq!(status, 404, "{name}");
+    }
+    for body in [
+        json!({"name": "../x.gcode"}),
+        json!({"name": "missing.gcode"}),
+    ] {
+        let (status, _, _) = send(
+            &panel,
+            "POST",
+            "/api/slice/send",
+            Channel::Lan,
+            None,
+            Some(&cookie),
+            body.to_string().as_bytes(),
+        )
+        .await;
+        assert_eq!(status, 404, "{body}");
+    }
+    let (status, _, _) = send(
+        &panel,
+        "POST",
+        "/api/slice/send",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        json!({"name": "a.gcode", "print": true})
+            .to_string()
+            .as_bytes(),
+    )
+    .await;
+    assert_eq!(status, 400, "no extra fields, and no print field exists");
+    let (status, _, _) = send(
+        &panel,
+        "GET",
+        "/api/slice",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 405);
+}
+
+#[tokio::test]
+async fn a_panel_without_a_slicer_says_so() {
+    let dir = TempDir::new("slice-none");
+    let panel = panel_in(&dir, Vec::new(), None, true);
+    let cookie = browser();
+    let (status, body) = upload(
+        &panel,
+        "/api/slice?name=a.stl",
+        Channel::Lan,
+        Some(&cookie),
+        "application/octet-stream",
+        b"x",
+    )
+    .await;
+    assert_eq!(status, 404);
+    assert_eq!(json_body(&body)["detail"], "slicing is not set up");
+}
+
+#[tokio::test]
+async fn the_radio_page_and_its_routes_need_a_login_and_stay_off_the_socket() {
+    let dir = TempDir::new("sdr-auth");
+    let panel = panel_in(&dir, Vec::new(), None, true);
+    for (method, path, body) in [
+        ("GET", "/api/sdr/status", &b""[..]),
+        (
+            "POST",
+            "/api/sdr/scan",
+            &br#"{"start_mhz":88,"stop_mhz":108}"#[..],
+        ),
+        ("POST", "/api/sdr/analyze", &br#"{"freq_mhz":433.92}"#[..]),
+        ("POST", "/api/sdr/adsb", &br#"{"seconds":10}"#[..]),
+        ("POST", "/api/sdr/decode", &br#"{"freq_mhz":433.92}"#[..]),
+        ("GET", "/sdr/iq?freq_hz=101100000", &b""[..]),
+        ("GET", "/vendor/radioreceiver.js", &b""[..]),
+    ] {
+        let (status, _, _) = send(&panel, method, path, Channel::Lan, None, None, body).await;
+        assert_eq!(status, 401, "{method} {path} without a login");
+        let (status, _, _) = send(&panel, method, path, Channel::Agent, None, None, body).await;
+        assert_eq!(status, 404, "{method} {path} on the agent socket");
+    }
+    let (status, headers, _) = send(&panel, "GET", "/sdr", Channel::Lan, None, None, b"").await;
+    assert_eq!(
+        status, 303,
+        "the page sends a logged-out visitor to the login"
+    );
+    assert!(headers.get(header::LOCATION).is_some());
+}
+
+#[tokio::test]
+async fn a_panel_without_a_radio_link_says_so_and_still_serves_the_page() {
+    let dir = TempDir::new("sdr-none");
+    let panel = panel_in(&dir, Vec::new(), None, true);
+    let cookie = browser();
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/sdr",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    let page = text(&body);
+    assert!(page.contains("<radioreceiver-main>") && page.contains("/vendor/radioreceiver.js"));
+    let (status, headers, body) = send(
+        &panel,
+        "GET",
+        "/vendor/radioreceiver.js",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(headers[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .starts_with("application/javascript"));
+    assert!(body.len() > 100_000, "the receiver bundle is embedded");
+    for (method, path, body) in [
+        ("GET", "/api/sdr/status", &b""[..]),
+        ("POST", "/api/sdr/analyze", &br#"{"freq_mhz":433.92}"#[..]),
+        ("GET", "/sdr/iq?freq_hz=101100000&rate=1024000", &b""[..]),
+    ] {
+        let (status, _, reply) = send(
+            &panel,
+            method,
+            path,
+            Channel::Lan,
+            None,
+            Some(&cookie),
+            body,
+        )
+        .await;
+        assert_eq!(status, 404, "{method} {path}");
+        assert!(json_body(&reply)["detail"]
+            .as_str()
+            .unwrap()
+            .contains("not set up"));
+    }
+}
+
+#[tokio::test]
+async fn the_radio_menu_tile_is_on_the_menu() {
+    let dir = TempDir::new("sdr-menu");
+    let panel = panel_in(&dir, Vec::new(), None, true);
+    let cookie = browser();
+    let (status, _, body) = send(&panel, "GET", "/", Channel::Lan, None, Some(&cookie), b"").await;
+    assert_eq!(status, 200);
+    assert!(text(&body).contains(r#"href="/sdr""#));
+}
+
+const SOUNDBAR_STUB: &str = r#"
+printf '%s\n' '{"ok":true,"volume":20,"mute":false,"input":2,"dialog":3,"play":0}'
+while IFS= read -r line; do
+  case "$line" in
+    status) printf '%s\n' '{"ok":true,"volume":20,"mute":false,"input":2,"dialog":3,"play":0}' ;;
+    "volume up") printf '%s\n' '{"ok":true,"volume":21,"mute":false,"input":2,"dialog":3,"play":0}' ;;
+    "input 1") printf '%s\n' '{"ok":true,"volume":20,"mute":false,"input":1,"dialog":3,"play":0}' ;;
+    *) printf '%s\n' '{"ok":false,"error":"bad command"}' ;;
+  esac
+done
+"#;
+
+fn soundbar_panel(dir: &TempDir) -> Arc<Panel> {
+    let script = dir.path().join("soundbar_stub.sh");
+    std::fs::write(&script, SOUNDBAR_STUB).expect("write the stub");
+    let mut panel = panel_in(dir, Vec::new(), None, true);
+    Arc::get_mut(&mut panel).expect("one owner").soundbar =
+        Some(Arc::new(super::soundbar::Soundbar::new(
+            PathBuf::from("stdbuf"),
+            vec![
+                "-oL".to_owned(),
+                "sh".to_owned(),
+                script.to_string_lossy().into_owned(),
+            ],
+        )));
+    panel
+}
+
+#[tokio::test]
+async fn the_soundbar_page_steps_volume_and_refuses_a_guessed_input() {
+    let dir = TempDir::new("soundbar");
+    let panel = soundbar_panel(&dir);
+    let cookie = browser();
+    let (status, headers, _) =
+        send(&panel, "GET", "/soundbar", Channel::Lan, None, None, b"").await;
+    assert_eq!(status, 303);
+    assert_eq!(
+        headers.get(header::LOCATION).map(|v| v.as_bytes()),
+        Some(&b"/login"[..])
+    );
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/soundbar",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(text(&body).contains("<title>Soundbar</title>"));
+    assert!(text(&body).contains("Off, Low, Medium, High") || text(&body).contains("Dialog"));
+    assert!(!text(&body).contains("innerHTML"));
+    let (status, _, menu) = send(&panel, "GET", "/", Channel::Lan, None, Some(&cookie), b"").await;
+    assert_eq!(status, 200);
+    assert!(text(&menu).contains(r#"href="/soundbar""#));
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/api/soundbar",
+        Channel::Agent,
+        Some(HERMES),
+        None,
+        b"",
+    )
+    .await;
+    assert_eq!(status, 404, "{}", text(&body));
+
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/api/soundbar",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    assert_eq!(json_body(&body)["volume"], 20);
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/soundbar",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        br#"{"volume":"up"}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    assert_eq!(json_body(&body)["volume"], 21);
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/soundbar",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        br#"{"input":4}"#,
+    )
+    .await;
+    assert_eq!(status, 400, "{}", text(&body));
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/soundbar",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        br#"{"input":1}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    assert_eq!(json_body(&body)["input"], 1);
+}
+
+#[tokio::test]
+async fn a_closed_soundbar_link_is_started_again() {
+    let dir = TempDir::new("soundbar-reconnect");
+    let script = dir.path().join("once.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true,\"volume\":7,\"mute\":false}'\nread -r line\n",
+    )
+    .expect("write the stub");
+    let bar = super::soundbar::Soundbar::new(
+        PathBuf::from("stdbuf"),
+        vec![
+            "-oL".to_owned(),
+            "sh".to_owned(),
+            script.to_string_lossy().into_owned(),
+        ],
+    );
+    let first = bar.call("status").await.expect("first greeting");
+    assert_eq!(first["volume"], 7);
+    let second = bar
+        .call("status")
+        .await
+        .expect("a new link after the first exits");
+    assert_eq!(second["volume"], 7);
+}
+
+fn cync_panel(dir: &TempDir, allowed: bool) -> Arc<Panel> {
+    let mut panel = panel_in(dir, Vec::new(), None, true);
+    Arc::get_mut(&mut panel).expect("one owner").cync =
+        Some(Arc::new(super::cync::Cync::fake(allowed)));
+    panel
+}
+
+#[tokio::test]
+async fn the_cync_page_sets_power_and_stays_off_the_agent_socket() {
+    let dir = TempDir::new("cync");
+    let panel = cync_panel(&dir, true);
+    let cookie = browser();
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/cync",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    let page = text(&body);
+    assert!(page.contains("<title>Cync</title>"));
+    assert!(page.contains("isolated"));
+    assert!(page.contains("78:6d:eb:1f:f0:3e"));
+    assert!(!page.contains("innerHTML"));
+    let (status, _, menu) = send(&panel, "GET", "/", Channel::Lan, None, Some(&cookie), b"").await;
+    assert_eq!(status, 200);
+    assert!(text(&menu).contains(r#"href="/cync""#));
+
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/api/cync",
+        Channel::Agent,
+        Some(HERMES),
+        None,
+        b"",
+    )
+    .await;
+    assert_eq!(status, 404, "{}", text(&body));
+
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/cync",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        br#"{"power":true}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    assert_eq!(json_body(&body)["power"], true);
+    assert_eq!(json_body(&body)["allowed"], true);
+
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/cync",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        br#"{"brightness":40,"temperature":10}"#,
+    )
+    .await;
+    assert_eq!(status, 400, "{}", text(&body));
+}
+
+#[tokio::test]
+async fn the_cync_page_takes_a_colour_and_an_effect_and_reports_its_wifi_link() {
+    let dir = TempDir::new("cync-lan");
+    let panel = cync_panel(&dir, true);
+    let cookie = browser();
+    for good in [
+        r##"{"rgb":[255,64,0]}"##,
+        r##"{"rgb":"#00ff80"}"##,
+        r##"{"effect":"fireworks"}"##,
+    ] {
+        let (status, _, body) = send(
+            &panel,
+            "POST",
+            "/api/cync",
+            Channel::Lan,
+            None,
+            Some(&cookie),
+            good.as_bytes(),
+        )
+        .await;
+        assert_eq!(status, 200, "{good}: {}", text(&body));
+    }
+    for bad in [
+        r##"{"rgb":[256,0,0]}"##,
+        r##"{"rgb":"red"}"##,
+        r##"{"effect":"no_such_show"}"##,
+        r##"{"rgb":[1,2,3],"power":true}"##,
+    ] {
+        let (status, _, body) = send(
+            &panel,
+            "POST",
+            "/api/cync",
+            Channel::Lan,
+            None,
+            Some(&cookie),
+            bad.as_bytes(),
+        )
+        .await;
+        assert_eq!(status, 400, "{bad}: {}", text(&body));
+    }
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/api/cync/lan",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    let lan = json_body(&body);
+    assert_eq!(lan["connected"], false);
+    assert_eq!(lan["ready"], false);
+    assert!(lan["effects"].as_array().expect("effects").len() > 10);
+    let (status, _, _) = send(
+        &panel,
+        "GET",
+        "/api/cync/lan",
+        Channel::Lan,
+        None,
+        None,
+        b"",
+    )
+    .await;
+    assert_eq!(status, 401, "a visitor with no cookie is turned away");
+}
+
+#[tokio::test]
+async fn a_cync_bulb_off_the_allow_list_is_refused() {
+    let dir = TempDir::new("cync-denied");
+    let panel = cync_panel(&dir, false);
+    let cookie = browser();
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/api/cync",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 403, "{}", text(&body));
+    assert!(text(&body).contains("allow list"));
+}
+
+fn label_packet(text: &str) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (index, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).unwrap();
+    }
+    out
+}
+
+const LABEL_CLEAR: &str = "802042306a30000000000c010000000000000000000000000108000000000000";
+const LABEL_WRONG: &str = "802042306a30000000010c010000000000000200000000000108000000000000";
+
+fn labels_panel(dir: &TempDir, packet: &str) -> Arc<Panel> {
+    let mut panel = panel_in(dir, Vec::new(), None, true);
+    Arc::get_mut(&mut panel).expect("one owner").labels =
+        Some(Arc::new(super::labels::Labels::fake(label_packet(packet))));
+    panel
+}
+
+#[tokio::test]
+async fn the_labels_page_prints_text_and_stays_off_the_agent_socket() {
+    let dir = TempDir::new("labels");
+    let panel = labels_panel(&dir, LABEL_CLEAR);
+    let cookie = browser();
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/labels",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200);
+    let page = text(&body);
+    assert!(page.contains("<title>Labels</title>"));
+    assert!(page.contains("PT-D600"));
+    assert!(page.contains("04f9:2074"));
+    assert!(page.contains("isolated"));
+    assert!(!page.contains("innerHTML"));
+    let (status, _, menu) = send(&panel, "GET", "/", Channel::Lan, None, Some(&cookie), b"").await;
+    assert_eq!(status, 200);
+    assert!(text(&menu).contains(r#"href="/labels""#));
+
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/labels",
+        Channel::Agent,
+        Some(HERMES),
+        None,
+        b"",
+    )
+    .await;
+    assert_eq!(status, 404, "{}", text(&body));
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/api/labels",
+        Channel::Agent,
+        Some(HERMES),
+        None,
+        b"",
+    )
+    .await;
+    assert_eq!(status, 404, "{}", text(&body));
+
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/api/labels",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    assert_eq!(json_body(&body)["media_width_mm"], json!(12));
+    assert_eq!(json_body(&body)["error"], json!(0));
+
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/labels",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        br#"{"text":"T","copies":2}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    assert_eq!(json_body(&body)["copies"], json!(2));
+    let jobs = panel.labels.as_ref().unwrap().jobs();
+    assert_eq!(jobs.len(), 2);
+    assert!(jobs[0].windows(3).any(|w| w == [0x1b, 0x69, 0x7a]));
+    assert_eq!(*jobs[0].last().unwrap(), 0x1a);
+    assert_eq!(jobs[0], jobs[1]);
+}
+
+#[tokio::test]
+async fn a_label_printer_reporting_an_error_is_not_sent_a_job() {
+    let dir = TempDir::new("labels-refused");
+    let panel = labels_panel(&dir, LABEL_WRONG);
+    let cookie = browser();
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/labels",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        br#"{"text":"T"}"#,
+    )
+    .await;
+    assert_eq!(status, 409, "{}", text(&body));
+    assert!(text(&body).contains("wrong media"));
+    assert!(panel.labels.as_ref().unwrap().jobs().is_empty());
+}
+
+#[tokio::test]
+async fn a_label_png_is_a_job_and_a_preview_has_no_printer() {
+    let dir = TempDir::new("labels-png");
+    let panel = labels_panel(&dir, LABEL_CLEAR);
+    let cookie = browser();
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/labels",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        br#"{"png":"iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAE0lEQVR4nGNgYGD4//8/GDMwAAAp5AX71ZPZmwAAAABJRU5ErkJggg=="}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    assert_eq!(panel.labels.as_ref().unwrap().jobs().len(), 1);
+
+    let preview = panel_in(&dir, Vec::new(), None, true);
+    let (status, _, body) = send(
+        &preview,
+        "GET",
+        "/api/labels",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 404, "{}", text(&body));
+    assert!(text(&body).contains("not set up"));
+}
+
+#[tokio::test]
+async fn the_firmware_page_shows_the_map_version_and_does_not_open_a_port() {
+    let dir = TempDir::new("ota-routes");
+    std::fs::write(
+        dir.path().join("mesh-map.json"),
+        r#"{"nodes":{"aaaaaaaa":{"product":1,"running":4,"floor":2},"bbbbbbbb":{}}}"#,
+    )
+    .unwrap();
+    let panel = panel_in(&dir, Vec::new(), None, true);
+    let cookie = browser();
+    let (status, _, _) = send(
+        &panel,
+        "GET",
+        "/ota",
+        Channel::Agent,
+        Some(HERMES),
+        None,
+        b"",
+    )
+    .await;
+    assert_eq!(status, 404);
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/api/ota",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    let doc = json_body(&body);
+    assert_eq!(doc["nodes"][0]["running"], json!(4));
+    assert_eq!(doc["nodes"][0]["floor"], json!(2));
+    assert_eq!(doc["image"]["ready"], json!(false));
+    assert_eq!(doc["nodes"][1]["id"], json!("bbbbbbbb"));
+    assert_eq!(doc["nodes"][1]["mark"], json!("missing"));
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/ota",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"{}",
+    )
+    .await;
+    assert_eq!(status, 400, "{}", text(&body));
+    assert!(text(&body).contains("name one node"));
+    let (status, _, body) = send(
+        &panel,
+        "POST",
+        "/api/ota",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        br#"{"target":"aaaaaaaa"}"#,
+    )
+    .await;
+    assert_eq!(status, 400, "{}", text(&body));
+    assert!(text(&body).contains("ota-image"));
+    assert!(!dir.path().join("pause").exists());
+    let (status, _, body) = send(
+        &panel,
+        "GET",
+        "/api/traffic?window=live",
+        Channel::Lan,
+        None,
+        Some(&cookie),
+        b"",
+    )
+    .await;
+    assert_eq!(status, 200, "{}", text(&body));
+    let traffic = json_body(&body);
+    let node = traffic["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == "aaaaaaaa")
+        .unwrap();
+    assert_eq!(node["running"], json!(4));
 }

@@ -56,6 +56,8 @@ secrets.yaml
 secrets.env
 /secrets/
 /data/
+# Printer firmware builds, pulled snapshots, and the validation container cache
+/data/printer/
 
 # IDE / OS
 .idea/
@@ -71,6 +73,9 @@ Thumbs.db
 
 # fleetd debug and failure logs, repo root only
 /*.log
+
+# Accidental scp copies left at the repo root (user@host, including ~ backups)
+/*@*
 
 # Tool outputs
 led_discovery_*.json
@@ -93,6 +98,13 @@ firmware/cam/.embuild/
 firmware/cam/sdkconfig
 firmware/cam/sdkconfig.old
 firmware/cam/components_esp32s3.lock
+
+# Rust desk firmware builds (tools/mesh.sh desk-build)
+firmware/desk/target/
+firmware/desk-core/target/
+firmware/desk/.embuild/
+firmware/desk/sdkconfig
+firmware/desk/sdkconfig.old
 
 # Trail of Bits rust-review findings (may quote nearby code)
 .rust-review-results/

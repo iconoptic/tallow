@@ -138,6 +138,7 @@ clone_one "${REF}/protocols-wifi/tinytuya"    "https://github.com/jasonacox/tiny
 clone_one "${REF}/protocols-wifi/python-kasa" "https://github.com/python-kasa/python-kasa.git"
 clone_one "${REF}/protocols-wifi/flux_led"    "https://github.com/Danielhiversen/flux_led.git"
 clone_one "${REF}/protocols-wifi/govee2mqtt"  "https://github.com/wez/govee2mqtt.git"
+clone_one "${REF}/protocols-wifi/cync-lan"    "https://github.com/Proxy-alt/cync-lan.git"
 
 # --- Cloud-cutting & open firmware ---
 clone_one "${REF}/firmware-liberation/tuya-cloudcutter" "https://github.com/tuya-cloudcutter/tuya-cloudcutter.git"
@@ -160,6 +161,10 @@ clone_one "${REF}/rust/bluer"                 "https://github.com/bluez/bluer.gi
 clone_one "${REF}/presence/ESPresense"        "https://github.com/ESPresense/ESPresense.git"
 clone_one "${REF}/presence/bermuda"           "https://github.com/agittins/bermuda.git"
 clone_one "${REF}/presence/irk-capture"       "https://github.com/DerekSeaman/irk-capture.git"
+
+# --- SDR: the /radio page (an RTL-SDR on hermes-1); browser-side DSP and spectrum UI, Apache-2.0 ---
+clone_one "${REF}/sdr/webrtlsdr"              "https://github.com/jtarrio/webrtlsdr.git"
+clone_one "${REF}/sdr/radioreceiver"          "https://github.com/jtarrio/radioreceiver.git"
 
 if [[ "${MODE}" == "check" ]]; then
   exit "${DRIFT}"

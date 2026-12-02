@@ -1,0 +1,1010 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio</title>
+<link rel="stylesheet" href="/panel.css">
+<style>
+  /* The receiver is Jacobo Tarrío's Radio Receiver (Apache-2.0), built into /vendor/radioreceiver.js
+     with its USB stick swapped for the RTL-SDR on hermes-1. The drawers around it are tallow's. */
+  @font-face { font-family: "JetBrains Mono"; src: url("/vendor/jetbrains-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+  :root { color-scheme: dark; --series: #d08f3c; --surface: #1c1914; --mono: "JetBrains Mono", ui-monospace, monospace; }
+  [hidden] { display: none !important; }      /* .chip and friends set display, which beats the attribute */
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+  .sdrbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--edge); }
+  .sdrbar .back { margin: 0; }
+  .sdrbar h1 { margin: 0; font-size: 1.2rem; }
+  .chip { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.25rem 0.7rem; border-radius: 999px; background: var(--chip); color: var(--note); font-size: 0.9rem; }
+  .chip button { padding: 0.15rem 0.6rem; font-size: 0.85rem; }
+  .dot.busy { background: var(--series); }
+  .dot.off { background: var(--err); }
+  .tabs { display: flex; gap: 0.4rem; margin-left: auto; flex-wrap: wrap; }
+  .tabs button { padding: 0.4rem 0.8rem; font-size: 0.95rem; }
+  .tabs button[aria-expanded="true"], .rtabs button[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
+  #workbar { flex-basis: 100%; display: flex; align-items: center; gap: 0.6rem; color: var(--note); font-size: 0.9rem; }
+  #workbar .bar { flex: 1; height: 0.35rem; border-radius: 0.2rem; background: var(--chip); overflow: hidden; }
+  #workbar .bar div { height: 100%; width: 0; background: var(--series); transition: width 0.3s linear; }
+  .spin { width: 0.9rem; height: 0.9rem; border: 2px solid var(--edge); border-top-color: var(--series); border-radius: 50%; animation: spin 0.8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  button[aria-busy="true"]::after { content: ""; display: inline-block; width: 0.75em; height: 0.75em; margin-left: 0.5em; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -0.1em; }
+  body.working-radio button.job { opacity: 0.45; cursor: progress; }
+  #workbar.nudge { color: var(--text); }
+  @media (prefers-reduced-motion: reduce) { .spin, button[aria-busy="true"]::after { animation-duration: 3s; } }
+  #audio-note { color: var(--series); font-size: 0.9rem; }
+  /* Not display:block: the app's :host is a flex column, and a document rule would override it. */
+  radioreceiver-main {
+    flex: 1 1 0; min-height: 0; display: flex; flex-direction: column;
+    --rr-scope-color: var(--series);
+    --rr-captions-color: rgba(244, 239, 230, 0.55);
+    --rr-highlight-color: rgba(208, 143, 60, 0.22);
+    --rr-highlight-handle-color: #d08f3c;
+    --rr-highlight-area-color: rgba(244, 239, 230, 0.12);
+    --rr-window-background: #1c1914;
+    --rr-window-color: #f4efe6;
+    --rr-window-border-color: #3a352b;
+    --rr-label-color: #f4efe6;
+    --rr-label-bg-idle: #2a261f;
+    --rr-label-bg-active: #5b4624;
+  }
+  #drawer { position: fixed; z-index: 10; top: var(--hdr, 3.1rem); right: 0; bottom: 0; width: min(50rem, 100%); overflow-y: auto; box-sizing: border-box; padding: 1rem 1.1rem 2rem; background: var(--bg); border-left: 1px solid var(--edge); box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45); }
+  #drawer h2 { margin: 0 0 0.3rem; font-size: 1.15rem; }
+  #drawer section { margin-top: 0; }
+  #drawer .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: end; margin-top: 0.8rem; }
+  #drawer .row label { margin: 0 0 0.25rem; font-size: 0.85rem; color: var(--note); }
+  #drawer input[type="number"], #drawer select { font: inherit; width: 6.5rem; padding: 0.45rem; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--chip); color: var(--text); }
+  #drawer select { width: auto; }
+  .presets { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.7rem; }
+  .presets button, .small { padding: 0.3rem 0.65rem; font-size: 0.88rem; }
+  .figure { position: relative; margin-top: 1rem; }
+  .figure h3 { margin: 0 0 0.4rem; font-size: 0.95rem; font-weight: 600; }
+  canvas.plot { display: block; width: 100%; height: 11rem; background: var(--surface); border-radius: var(--radius); touch-action: none; }
+  canvas.plot.click { cursor: crosshair; }
+  .tip { position: absolute; pointer-events: none; padding: 0.3rem 0.5rem; border-radius: 0.4rem; background: #2a261f; border: 1px solid var(--edge); color: var(--text); font-size: 0.85rem; white-space: nowrap; z-index: 2; }
+  table { width: 100%; border-collapse: collapse; margin-top: 0.8rem; font-size: 0.92rem; }
+  th, td { text-align: left; padding: 0.35rem 0.4rem; border-bottom: 1px solid var(--edge); vertical-align: top; }
+  th { color: var(--note); font-weight: 600; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td .small { margin-right: 0.3rem; }
+  .working { color: var(--note); }
+  .legal { margin-top: 1.4rem; font-size: 0.85rem; }
+  .sep { border-top: 1px solid var(--edge); margin-top: 1.2rem; padding-top: 0.2rem; }
+
+  /* decode results */
+  .verdict { display: flex; gap: 0.7rem; align-items: baseline; margin-top: 1rem; padding: 0.7rem 0.9rem; border-radius: var(--radius); background: var(--chip); border-left: 4px solid var(--series); }
+  .verdict .kind { font-weight: 700; color: var(--accent); white-space: nowrap; letter-spacing: 0.02em; }
+  .meta { color: var(--note); font-size: 0.85rem; margin-top: 0.5rem; }
+  .rtabs { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 1.1rem; }
+  .rtabs button { padding: 0.35rem 0.8rem; font-size: 0.9rem; background: var(--chip); color: var(--text); border: 1px solid var(--edge); }
+  .rpanel { margin-top: 0.8rem; }
+  .tools { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; color: var(--note); font-size: 0.88rem; }
+  .tools label { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0; font-size: 0.88rem; }
+  .tools select { width: auto; padding: 0.25rem 0.4rem; }
+  .burst { margin-top: 0.9rem; padding: 0.7rem 0.8rem; border-radius: var(--radius); background: var(--chip); }
+  .burst header { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; align-items: center; }
+  .burst header strong { margin-right: 0.4rem; }
+  .tag { padding: 0.1rem 0.5rem; border-radius: 999px; background: #2f2a22; border: 1px solid var(--edge); color: var(--note); font-size: 0.8rem; white-space: nowrap; }
+  pre, .bits { font-family: var(--mono); font-size: 0.82rem; line-height: 1.45; margin: 0.5rem 0 0; white-space: pre-wrap; word-break: break-all; color: var(--text); }
+  pre.hex { white-space: pre; overflow-x: auto; word-break: normal; }
+  .bits { color: var(--note); }
+  .bits .skip { opacity: 0.45; }
+  .bits .used { color: var(--text); }
+  .note-small { font-size: 0.82rem; color: var(--note); margin: 0.4rem 0 0; }
+  dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 0.5rem 0 0; font-size: 0.92rem; }
+  dl.kv dt { color: var(--note); } dl.kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+  details { margin-top: 0.4rem; } summary { cursor: pointer; color: var(--note); font-size: 0.85rem; }
+  .ev { margin-top: 0.7rem; padding: 0.55rem 0.7rem; border-radius: var(--radius); background: var(--chip); }
+  .ev .fields { display: flex; flex-wrap: wrap; gap: 0.3rem 0.5rem; margin-top: 0.35rem; }
+  tr.tuned td { background: rgba(208, 143, 60, 0.14); }
+  tr.tuned td:first-child { box-shadow: inset 3px 0 0 var(--series); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+  .cols .figure { margin-top: 0.8rem; }
+  canvas.plot.sq { height: auto; aspect-ratio: 1 / 1; max-height: 20rem; }
+  canvas.plot.sm { height: 8.5rem; }
+  .hl { font-weight: 600; color: var(--accent); }
+  .fitbar { display: inline-block; width: 4rem; height: 0.5rem; border-radius: 0.25rem; background: var(--chip); vertical-align: middle; margin-left: 0.4rem; overflow: hidden; }
+  .fitbar > i { display: block; height: 100%; background: var(--series); }
+  .progress { height: 0.4rem; border-radius: 0.2rem; background: var(--chip); overflow: hidden; margin-top: 0.6rem; }
+  .progress > div { height: 100%; width: 0; background: var(--series); transition: width 0.4s; }
+</style>
+<script>
+// Chrome runs an AudioContext after any click on the page; Safari and Firefox want resume() inside
+// a gesture. The receiver makes its context lazily, so wrap the constructor and wake every context
+// on the next pointer, key or touch.
+(() => {
+  const Native = window.AudioContext || window.webkitAudioContext;
+  if (!Native) return;
+  const all = new Set();
+  window.AudioContext = class extends Native {
+    constructor(...a) { super(...a); all.add(this); this.addEventListener("statechange", () => window.dispatchEvent(new Event("tallow-audio"))); }
+  };
+  const wake = () => all.forEach((c) => c.state === "suspended" && c.resume().catch(() => {}));
+  for (const ev of ["pointerdown", "keydown", "touchend"]) window.addEventListener(ev, wake, true);
+  window.tallowAudioStates = () => [...all].map((c) => c.state);
+})();
+</script>
+</head>
+<body>
+<header class="sdrbar">
+  <a class="back" href="/">&larr; tallow</a>
+  <h1>Radio</h1>
+  <span class="chip" role="status"><span class="dot" id="dot"></span><span id="state">hermes-1 radio</span></span>
+  <span class="chip" id="tuned-chip" hidden><span id="tuned-text"></span><button type="button" class="small job" id="decode-tuned">Decode</button></span>
+  <span id="audio-note" role="status" hidden>Audio is blocked: click or tap anywhere to enable it.</span>
+  <nav class="tabs" aria-label="Radio tools">
+    <button type="button" class="quiet" data-panel="survey" aria-expanded="false" aria-controls="drawer">Survey</button>
+    <button type="button" class="quiet" data-panel="decode" aria-expanded="false" aria-controls="drawer">Decode</button>
+    <button type="button" class="quiet" data-panel="sky" aria-expanded="false" aria-controls="drawer">Sky</button>
+    <button type="button" class="quiet" data-panel="sensors" aria-expanded="false" aria-controls="drawer">Sensors</button>
+  </nav>
+  <div id="workbar" role="status" aria-live="polite" hidden><span class="spin"></span><span id="work-text"></span><div class="bar"><div></div></div></div>
+</header>
+
+<aside id="drawer" role="dialog" aria-modal="false" aria-label="Radio tools" hidden>
+  <section data-panel="survey" hidden>
+    <h2>Band survey</h2>
+    <p class="note">Sweep a band with rtl_power and find what is on the air. Listen to a peak, or decode it: the dongle does one job at a time, so the receiver stops first.</p>
+    <div class="presets" id="presets"></div>
+    <div class="row">
+      <div><label for="lo">From MHz</label><input id="lo" type="number" step="0.001" value="88"></div>
+      <div><label for="hi">To MHz</label><input id="hi" type="number" step="0.001" value="108"></div>
+      <div><label for="secs">Seconds</label><input id="secs" type="number" min="2" max="120" value="10"></div>
+      <button type="button" class="job" id="sweep">Sweep</button>
+    </div>
+    <p id="survey-msg" class="note" role="status"></p>
+    <div class="figure" id="figure" hidden>
+      <h3 id="plot-title">Power</h3>
+      <canvas class="plot click" id="plot" aria-describedby="peaks-caption"></canvas>
+      <div class="tip" id="tip" hidden></div>
+      <table>
+        <caption id="peaks-caption" class="note" style="caption-side: top; text-align: left">Signals 6 dB or more over the noise floor, strongest first.</caption>
+        <thead><tr><th>MHz</th><th>Over floor</th><th>Width</th><th></th></tr></thead>
+        <tbody id="peaks"></tbody>
+      </table>
+      <div class="sep">
+        <h3>Auto-decode</h3>
+        <p class="note-small">Capture a short window at each of the strongest peaks (lone narrow lines, usually tuner spurs, go last) and run every decoder on it. One verdict per peak; open any for the bytes.</p>
+        <div class="row">
+          <div><label for="auto-n">Peaks</label><select id="auto-n"><option>3</option><option selected>6</option><option>10</option></select></div>
+          <div><label for="auto-s">Seconds each</label><select id="auto-s"><option>6</option><option selected>10</option><option>15</option></select></div>
+          <button type="button" class="job" id="auto-go">Auto-decode peaks</button>
+          <button type="button" id="auto-stop" class="quiet" hidden>Stop</button>
+        </div>
+        <div class="progress" id="auto-bar" hidden><div></div></div>
+        <p id="auto-msg" class="note" role="status"></p>
+        <table id="auto-table" hidden>
+          <thead><tr><th>MHz</th><th>Result</th><th></th></tr></thead>
+          <tbody id="auto-rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section data-panel="decode" hidden>
+    <h2>Decode</h2>
+    <p class="note">Capture a window at one frequency and decode it every way: rtl_433's protocols and pulse analyzer, multimon-ng (AFSK/APRS, DTMF, EAS, selcall, X10), and a bit slicer that turns any burst into a byte stream. Pager protocols are not decoded on purpose.</p>
+    <div class="row">
+      <div><label for="d-freq">Frequency MHz</label><input id="d-freq" type="number" step="0.0001" value="433.92" style="width: 9rem"></div>
+      <div><label for="d-secs">Window</label><select id="d-secs"><option value="6">6 s</option><option value="10" selected>10 s</option><option value="15">15 s</option><option value="25">25 s</option></select></div>
+      <button type="button" class="job" id="d-go">Decode</button>
+      <label style="display:inline-flex;align-items:center;gap:0.4rem;margin:0 0 0.5rem"><input type="checkbox" id="d-follow" checked> Follow the tuned frequency</label>
+    </div>
+    <p id="d-msg" class="note" role="status"></p>
+    <div id="d-result"></div>
+  </section>
+
+  <section data-panel="sky" hidden>
+    <h2>Sky</h2>
+    <p class="note">Aircraft transponders at 1090 MHz (ADS-B), decoded on hermes-1 and checked by CRC. Indoors it mostly hears noise; an antenna by a window helps.</p>
+    <div class="row">
+      <div><label for="sky-secs">Seconds</label><input id="sky-secs" type="number" min="10" max="120" value="60"></div>
+      <button type="button" class="job" id="sky-go">Listen to the sky</button>
+    </div>
+    <p id="sky-msg" class="note" role="status"></p>
+    <table hidden id="sky-table">
+      <thead><tr><th>Flight</th><th>ICAO</th><th>Altitude</th><th>Speed</th><th>Position</th></tr></thead>
+      <tbody id="sky"></tbody>
+    </table>
+  </section>
+
+  <section data-panel="sensors" hidden>
+    <h2>Sensors</h2>
+    <p class="note">Weather stations, tire sensors, doorbells and meters on the ISM bands, decoded by rtl_433.</p>
+    <div class="row">
+      <div><label for="ism">Band</label>
+        <select id="ism"><option value="433.92">433.92 MHz</option><option value="315">315 MHz</option><option value="345">345 MHz</option><option value="915">915 MHz</option><option value="868.3">868.3 MHz</option></select></div>
+      <div><label for="ism-secs">Seconds</label><input id="ism-secs" type="number" min="5" max="300" value="60"></div>
+      <button type="button" class="job" id="ism-go">Listen</button>
+    </div>
+    <p id="ism-msg" class="note" role="status"></p>
+    <table hidden id="ism-table">
+      <thead><tr><th>Time</th><th>Device</th><th>Reading</th></tr></thead>
+      <tbody id="ism"></tbody>
+    </table>
+  </section>
+
+  <p class="legal note">Receive only: the dongle cannot transmit. The cellular bands (824&ndash;849 and 869&ndash;894 MHz) are refused by hermes-1, the den, and this panel. What you decode off the air is untrusted text from strangers.</p>
+</aside>
+
+<radioreceiver-main></radioreceiver-main>
+
+<script type="module" src="/vendor/radioreceiver.js"></script>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+/** Build a DOM node. Text goes in as text nodes only: nothing decoded off the air is ever parsed as HTML. */
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null) e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return e;
+}
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const BANDS = [
+  ["FM", 88, 108, "WBFM"], ["Air", 118, 137, "AM"], ["2 m", 144, 148, "NBFM"], ["Marine", 156, 162.1, "NBFM"],
+  ["NOAA", 162.35, 162.6, "NBFM"], ["70 cm", 420, 450, "NBFM"], ["FRS/GMRS", 462.5, 467.8, "NBFM"], ["ISM 433", 433.0, 434.8, "NBFM"],
+];
+const KINDS = {
+  protocol: ["◆", "Protocol"], message: ["✉", "Message"], bytes: ["▦", "Bytes"],
+  analog: ["∿", "Analog"], noise: ["·", "Noise"], unknown: ["?", "Unclear"],
+};
+
+// ---- API -------------------------------------------------------------------------------------
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (res.status === 401) { location.href = "/login"; throw new Error("login"); }
+  let data = {};
+  try { data = await res.json(); } catch {}
+  if (res.status === 409) { const e = new Error("The radio is busy with another job."); e.busy = true; throw e; }
+  if (!res.ok) throw new Error(data.error || data.detail || `HTTP ${res.status}`);
+  return data;
+}
+
+// ---- receiver state (events from the built-in hooks) ---------------------------------------------
+let playing = false;
+let tuned = null;
+let jobRunning = false;
+window.addEventListener("tallow-playing", (e) => { playing = !!e.detail.playing; refresh(); audioNote(); });
+window.addEventListener("tallow-freq", (e) => {
+  tuned = e.detail;
+  $("tuned-chip").hidden = false;
+  $("tuned-text").textContent = `tuned ${(tuned.hz / 1e6).toFixed(4)} MHz`;
+  // The Decode tab follows what the receiver is tuned to, unless the box is unticked or a decode is running.
+  if ($("d-follow").checked && !work) $("d-freq").value = key(tuned.hz / 1e6);
+  syncSelection();
+});
+const NEAR_MHZ = 0.025;
+/** Make everything that depends on "the frequency" agree with the tuned one: highlight its rows, and
+ *  show its cached decode (or say there is none) when the Decode tab is following the tuning. */
+function syncSelection() {
+  if (!tuned) return;
+  const mhz = tuned.hz / 1e6;
+  for (const tr of document.querySelectorAll("tr[data-mhz]")) tr.classList.toggle("tuned", Math.abs(Number(tr.dataset.mhz) - mhz) <= NEAR_MHZ);
+  if (!$("d-follow").checked || work) return;
+  let best = null;
+  for (const [k, v] of results) if (Math.abs(Number(k) - mhz) <= NEAR_MHZ && (!best || Math.abs(Number(k) - mhz) < Math.abs(Number(best[0]) - mhz))) best = [k, v];
+  if (best) { if (!shown || shown.k !== best[0]) showResult(best[0], true); $("d-msg").textContent = ""; }
+  else if (shown) {
+    shown = null; $("d-result").replaceChildren();
+    $("d-msg").className = "note"; $("d-msg").textContent = `No decode of ${key(mhz)} MHz yet. Press Decode.`;
+  }
+}
+window.addEventListener("tallow-audio", audioNote);
+function audioNote() {
+  const states = window.tallowAudioStates ? window.tallowAudioStates() : [];
+  $("audio-note").hidden = !(playing && states.includes("suspended"));
+}
+setInterval(audioNote, 1500);
+
+/** Stop the live stream and wait until hermes-1 reports the dongle free. */
+async function freeRadio() {
+  if (playing) window.dispatchEvent(new CustomEvent("tallow-stop"));
+  for (let i = 0; i < 24; i++) {
+    try { const s = await api("/api/sdr/status"); if (!s.busy && !playing) return; } catch (e) { if (!e.busy) throw e; }
+    await sleep(500);
+  }
+}
+// ---- busy state: one strip, locked buttons, spinner on the one you pressed --------------------------------------
+const hdr = document.querySelector(".sdrbar");
+new ResizeObserver(() => document.documentElement.style.setProperty("--hdr", `${hdr.offsetHeight}px`)).observe(hdr);
+let work = null;
+function startWork(label, secs, sticky = false) {
+  if (work) { if (work.sticky) { work.sub = { label, secs, t0: Date.now() }; return work; } stopWork(); }
+  work = { label, secs, t0: Date.now(), sticky, sub: null, frac: null };
+  work.timer = setInterval(tickWork, 250);
+  document.body.classList.add("working-radio");
+  $("workbar").hidden = false;
+  const a = document.activeElement;
+  if (a && a.matches && a.matches("button.job")) { work.btn = a; a.setAttribute("aria-busy", "true"); }
+  tickWork();
+  return work;
+}
+function tickWork() {
+  if (!work) return;
+  const cur = work.sub || work, e = (Date.now() - cur.t0) / 1000;
+  const part = Math.min(0.95, e / Math.max(1, cur.secs));
+  const pct = work.frac != null ? (work.frac + part / work.n) * 100 : part * 100;
+  const text = e > cur.secs + 2 ? `${work.label}${work.sub ? " · " + work.sub.label : ""} · still working (${Math.floor(e)} s)…`
+    : `${work.label}${work.sub ? " · " + work.sub.label : ""} · ${Math.floor(e)} s of about ${Math.round(cur.secs)} s`;
+  $("work-text").textContent = text;
+  $("workbar").querySelector(".bar div").style.width = `${Math.min(99, pct)}%`;
+  document.title = `Radio · ${work.label}`;
+}
+function stopWork(force = false) {
+  if (!work || (work.sticky && !force)) return;
+  clearInterval(work.timer);
+  work.btn?.removeAttribute("aria-busy");
+  work = null;
+  document.body.classList.remove("working-radio");
+  $("workbar").hidden = true;
+  document.title = "Radio";
+}
+// A press on any radio-action button while the radio is busy is absorbed: say why instead of queueing it.
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("button.job");
+  if (!b || !work || b === work.btn) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const bar = $("workbar"); bar.classList.add("nudge"); setTimeout(() => bar.classList.remove("nudge"), 400);
+}, true);
+
+/** Run a radio job: free the dongle, then retry a few times if the broker says busy. */
+async function job(path, body, label = "Working", secs = 10) {
+  const w = startWork(label, secs);
+  const mine = w && !w.sticky;
+  try { return await jobInner(path, body); } finally { if (mine) stopWork(); }
+}
+async function jobInner(path, body) {
+  await freeRadio();
+  let last;
+  for (let i = 0; i < 4; i++) {
+    try { return await api(path, body); } catch (e) { last = e; if (!e.busy) throw e; await sleep(2000); }
+  }
+  throw last;
+}
+
+let refreshTimer = 0;
+async function refresh() {
+  const dot = $("dot"), state = $("state");
+  let wait = 20000;
+  if (jobRunning) {
+    dot.className = "dot busy";
+    state.textContent = "hermes-1 radio: decoding";
+  } else {
+    try {
+      const s = await api("/api/sdr/status");
+      if (s.busy) {
+        dot.className = "dot busy";
+        state.textContent = playing ? "hermes-1 radio: listening" : "hermes-1 radio: in use";
+      } else if (!s.tuner) {
+        dot.className = "dot off";
+        state.textContent = "hermes-1 radio: dongle unplugged";
+        wait = 3000;
+      } else {
+        dot.className = "dot on";
+        state.textContent = `hermes-1 radio: ${s.tuner.replace(" tuner", "")}`;
+      }
+    } catch (e) {
+      dot.className = "dot off";
+      state.textContent = /not set up/.test(e.message) ? "radio not set up" : "hermes-1 radio offline";
+      wait = 3000;
+    }
+  }
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(refresh, wait);
+}
+refresh();
+
+// ---- drawer ----------------------------------------------------------------------------------------
+const tabs = [...document.querySelectorAll(".tabs button")];
+/** Opens the named panel, or closes the drawer when that panel is already open (or name is null). */
+function show(name, force = false) {
+  const current = tabs.find((t) => t.getAttribute("aria-expanded") === "true")?.dataset.panel ?? null;
+  const target = name && (force || name !== current) ? name : null;
+  for (const t of tabs) t.setAttribute("aria-expanded", String(t.dataset.panel === target));
+  for (const s of document.querySelectorAll("#drawer section")) s.hidden = s.dataset.panel !== target;
+  $("drawer").hidden = target === null;
+}
+for (const t of tabs) t.addEventListener("click", () => show(t.dataset.panel));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("drawer").hidden) show(null); });
+
+/** Which demodulator to start with. The band decides first: a broadcast station is wider than the
+ *  250 kHz decode window can measure, so its measured width is not a reliable hint. */
+function schemeFor(mhz, occupiedKhz) {
+  if (mhz >= 87.5 && mhz <= 108) return "WBFM";
+  if (mhz >= 118 && mhz <= 137) return "AM";
+  if (mhz >= 162.4 && mhz <= 162.55) return "NBFM";
+  return occupiedKhz && occupiedKhz > 100 ? "WBFM" : "NBFM";
+}
+/** Tune the receiver and start it (inside the caller's click, so the browser allows audio). */
+function listen(mhz, scheme) {
+  window.dispatchEvent(new CustomEvent("tallow-tune", { detail: { hz: Math.round(mhz * 1e6), scheme } }));
+  window.dispatchEvent(new CustomEvent("tallow-start"));
+  show(null);
+}
+
+// ---- survey -------------------------------------------------------------------------------------------
+for (const [name, lo, hi, scheme] of BANDS) {
+  $("presets").append(el("button", { type: "button", class: "quiet job", onclick: () => { $("lo").value = lo; $("hi").value = hi; $("sweep").dataset.scheme = scheme; sweep(); } }, name));
+}
+
+let last = null;
+async function sweep() {
+  const lo = Number($("lo").value), hi = Number($("hi").value), secs = Number($("secs").value) || 10;
+  const msg = $("survey-msg");
+  msg.className = "working"; msg.textContent = `Sweeping ${lo}–${hi} MHz for ${secs} s…`;
+  $("sweep").disabled = true; jobRunning = true; refresh();
+  try {
+    last = await job("/api/sdr/scan", { start_mhz: lo, stop_mhz: hi, seconds: secs }, `Sweeping ${lo}–${hi} MHz`, secs + 2);
+    last.scheme = $("sweep").dataset.scheme || (hi - lo > 15 && lo >= 87 && hi <= 109 ? "WBFM" : "NBFM");
+    msg.className = "note";
+    msg.textContent = `Noise floor ${last.noise_floor_db} dB · ${last.peaks.length} signal${last.peaks.length === 1 ? "" : "s"} · ${last.elapsed_s ?? secs} s`;
+    $("figure").hidden = false;
+    $("plot-title").textContent = `Power across ${lo}–${hi} MHz (dB)`;
+    draw();
+    peakTable();
+    syncSelection();
+  } catch (e) {
+    msg.className = "err"; msg.textContent = e.message;
+  } finally {
+    $("sweep").disabled = false; jobRunning = false; delete $("sweep").dataset.scheme; refresh();
+  }
+}
+$("sweep").addEventListener("click", sweep);
+
+/** The sweep's bins are 5 kHz or so: a peak only one bin wide is typically a tuner spur. */
+const isSpur = (p) => p.width_khz <= 6;
+
+function peakTable() {
+  const body = $("peaks");
+  body.replaceChildren();
+  for (const p of last.peaks) {
+    const scheme = p.width_khz >= 100 && last.scheme === "WBFM" ? "WBFM" : last.scheme;
+    body.append(el("tr", { "data-mhz": p.freq_mhz },
+      el("td", { class: "num" }, p.freq_mhz.toFixed(4)),
+      el("td", { class: "num" }, `+${p.above_floor_db} dB`),
+      el("td", { class: "num" }, `${p.width_khz} kHz`, isSpur(p) ? el("span", { class: "tag", style: "margin-left:0.4rem", title: "A lone 5 kHz line is usually a tuner artifact, not a transmitter" }, "likely spur") : null),
+      el("td", {},
+        el("button", { type: "button", class: "small job", onclick: () => listen(p.freq_mhz, scheme) }, "Listen"),
+        el("button", { type: "button", class: "small quiet job", onclick: () => decodeAt(p.freq_mhz) }, "Decode"))));
+  }
+}
+
+function draw(hover) {
+  const c = $("plot"), ctx = c.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (!last || !last.spectrum.length) return;
+  const pad = { l: 40, r: 10, t: 10, b: 24 };
+  const xs = last.spectrum.map((p) => p[0]), ys = last.spectrum.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const y0 = Math.floor(Math.min(...ys) / 5) * 5, y1 = Math.ceil(Math.max(...ys) / 5) * 5 || y0 + 5;
+  const X = (f) => pad.l + (f - x0) / (x1 - x0 || 1) * (w - pad.l - pad.r);
+  const Y = (db) => h - pad.b - (db - y0) / (y1 - y0 || 1) * (h - pad.t - pad.b);
+  ctx.strokeStyle = css("--edge"); ctx.lineWidth = 1; ctx.fillStyle = css("--note"); ctx.font = "11px system-ui, sans-serif";
+  for (let db = y0; db <= y1; db += 5) {
+    ctx.beginPath(); ctx.moveTo(pad.l, Y(db) + 0.5); ctx.lineTo(w - pad.r, Y(db) + 0.5); ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillText(String(db), pad.l - 6, Y(db) + 4);
+  }
+  for (let i = 0; i <= 5; i++) {
+    const f = x0 + (x1 - x0) * i / 5;
+    ctx.textAlign = i === 0 ? "left" : i === 5 ? "right" : "center";
+    ctx.fillText(f.toFixed(x1 - x0 < 2 ? 3 : 1), X(f), h - 6);
+  }
+  ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(pad.l, Y(last.noise_floor_db)); ctx.lineTo(w - pad.r, Y(last.noise_floor_db)); ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle = css("--series"); ctx.lineWidth = 2; ctx.lineJoin = "round";
+  ctx.beginPath();
+  last.spectrum.forEach(([f, db], i) => (i ? ctx.lineTo(X(f), Y(db)) : ctx.moveTo(X(f), Y(db))));
+  ctx.stroke();
+  last.peaks.forEach((p, i) => {
+    const px = X(p.freq_mhz), py = Y(last.noise_floor_db + p.above_floor_db);
+    ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2);
+    ctx.fillStyle = css("--series"); ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = css("--surface"); ctx.stroke();
+    if (i < 3) { ctx.fillStyle = css("--text"); ctx.textAlign = "center"; ctx.fillText(p.freq_mhz.toFixed(1), px, Math.max(pad.t + 10, py - 8)); }
+  });
+  if (hover) { ctx.strokeStyle = css("--note"); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover.x + 0.5, pad.t); ctx.lineTo(hover.x + 0.5, h - pad.b); ctx.stroke(); }
+  draw.map = { X, x0, x1, pad, w };
+}
+function nearest(px) {
+  const m = draw.map; if (!m || !last) return null;
+  const f = m.x0 + (px - m.pad.l) / (m.w - m.pad.l - m.pad.r) * (m.x1 - m.x0);
+  let best = null;
+  for (const p of last.spectrum) if (!best || Math.abs(p[0] - f) < Math.abs(best[0] - f)) best = p;
+  return best;
+}
+$("plot").addEventListener("pointermove", (e) => {
+  const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left;
+  const p = nearest(x); if (!p) return;
+  draw({ x: draw.map.X(p[0]) });
+  const tip = $("tip");
+  tip.hidden = false;
+  tip.textContent = `${p[0].toFixed(4)} MHz · ${p[1]} dB · click to listen`;
+  tip.style.left = `${Math.min(x + 12, r.width - tip.offsetWidth - 4)}px`;
+  tip.style.top = `${e.clientY - r.top + 30}px`;
+});
+$("plot").addEventListener("pointerleave", () => { $("tip").hidden = true; draw(); });
+$("plot").addEventListener("click", (e) => {
+  const p = nearest(e.clientX - e.currentTarget.getBoundingClientRect().left);
+  if (p) listen(p[0], last.scheme);
+});
+window.addEventListener("resize", () => { draw(); drawResultFigures(); if (shown && view.tab === "explore") drawExplore(shown.r); });
+
+// ---- decoding ----------------------------------------------------------------------------------------
+const results = new Map();            // "433.9200" -> { r, secs, at }
+let shown = null;                     // the result on the Decode tab
+const view = { view: "auto", invert: false, lsb: false, offset: "auto", tab: null };
+function key(mhz) { return Number(mhz).toFixed(4); }
+
+async function runAnalyze(mhz, secs) {
+  jobRunning = true; refresh();
+  try {
+    const r = await job("/api/sdr/analyze", { freq_mhz: Number(key(mhz)), seconds: secs }, `Decoding ${key(mhz)} MHz`, secs + 8);
+    results.set(key(mhz), { r, secs, at: new Date() });
+    return r;
+  } finally { jobRunning = false; refresh(); }
+}
+
+async function decodeAt(mhz, secs) {
+  secs = secs || Number($("d-secs").value) || 10;
+  $("d-freq").value = key(mhz);
+  show("decode", true);
+  const msg = $("d-msg");
+  msg.className = "working"; msg.textContent = `Capturing ${secs} s at ${key(mhz)} MHz on hermes-1, then decoding… (about ${secs + 8} s)`;
+  $("d-go").disabled = true; $("d-result").replaceChildren();
+  try {
+    const r = await runAnalyze(mhz, secs);
+    msg.className = "note"; msg.textContent = "";
+    showResult(key(mhz));
+  } catch (e) {
+    msg.className = "err"; msg.textContent = e.message;
+  } finally { $("d-go").disabled = false; }
+}
+$("d-go").addEventListener("click", () => decodeAt(Number($("d-freq").value)));
+$("d-follow").addEventListener("change", () => { if ($("d-follow").checked && tuned) $("d-freq").value = key(tuned.hz / 1e6); });
+// typing a frequency by hand means "not that one": stop following
+$("d-freq").addEventListener("input", () => { $("d-follow").checked = false; });
+$("decode-tuned").addEventListener("click", () => tuned && decodeAt(tuned.hz / 1e6));
+
+function showResult(k, quiet = false) {
+  const entry = results.get(k);
+  if (!entry) return;
+  shown = entry; shown.k = k;
+  const kind = entry.r.verdict.kind;
+  view.tab = { protocol: "protocols", message: "messages", bytes: "bytes", analog: "explore", unknown: "explore" }[kind] || "signal";
+  if (!quiet) { $("d-freq").value = k; show("decode", true); }
+  renderResult();
+}
+
+// bits -> bytes, client side, so polarity, bit order, offset and coding can be flipped live
+function bitsToBytes(bits, { invert, lsb, offset }) {
+  let b = bits.slice(offset);
+  if (invert) b = b.replace(/[01]/g, (c) => (c === "1" ? "0" : "1"));
+  const out = [];
+  for (let i = 0; i + 8 <= b.length; i += 8) {
+    let s = b.slice(i, i + 8);
+    if (lsb) s = [...s].reverse().join("");
+    out.push(parseInt(s, 2));
+  }
+  return Uint8Array.from(out);
+}
+function hexdump(bytes) {
+  const lines = [];
+  for (let i = 0; i < bytes.length; i += 16) {
+    const row = [...bytes.slice(i, i + 16)];
+    const hex = row.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    const asc = row.map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : ".")).join("");
+    lines.push(`${i.toString(16).padStart(4, "0")}  ${hex.padEnd(47)}  ${asc}`);
+  }
+  return lines.join("\n") || "(fewer than 8 bits)";
+}
+function copyText(text) {
+  const done = () => {};
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).catch(done);
+  const t = el("textarea", { style: "position:fixed;opacity:0" }); t.value = text; document.body.append(t); t.select();
+  try { document.execCommand("copy"); } catch {} t.remove();
+}
+function download(name, bytes) {
+  const a = el("a", { href: URL.createObjectURL(new Blob([bytes])), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+function burstBits(b) {
+  const pick = view.view === "auto" ? (b.coding || "NRZ") : view.view;
+  const map = { NRZ: b.bits, Manchester: b.manchester_bits, PWM: b.pwm_bits };
+  const name = map[pick] ? pick : "NRZ";
+  const bits = map[name] || "";
+  const auto = view.view === "auto" && view.offset === "auto";
+  const offset = view.offset === "auto" ? (view.view === "auto" ? (b.start_bit || 0) : 0) : Number(view.offset);
+  return { name, bits, offset, auto };
+}
+
+function renderResult() {
+  const root = $("d-result");
+  root.replaceChildren();
+  if (!shown) return;
+  const r = shown.r;
+  if (r.error) { root.append(el("p", { class: "err" }, r.error)); return; }
+  const [icon, label] = KINDS[r.verdict.kind] || KINDS.unknown;
+  const s = r.signal;
+  root.append(
+    el("div", { class: "verdict" }, el("span", { class: "kind" }, `${icon} ${label}`), el("span", {}, r.verdict.text)),
+    el("p", { class: "meta" }, `${r.freq_mhz} MHz · ${s.seconds} s window · +${s.snr_db} dB over the floor · ${s.occupied_khz} kHz wide · `,
+      r.explore && r.explore.best ? `structure: ${r.explore.hypotheses[0].name} (${Math.round(r.explore.hypotheses[0].fit * 100)}% fit) · ` : null,
+      el("button", { type: "button", class: "small job", onclick: () => listen(r.freq_mhz, schemeFor(r.freq_mhz, s.occupied_khz)) }, "Listen to it"), " ",
+      el("button", { type: "button", class: "small quiet job", onclick: () => decodeAt(r.freq_mhz, shown.secs) }, "Decode again")),
+    el("div", { class: "figure" }, el("h3", {}, "Level over time (dB): bursts shaded"),
+      el("canvas", { class: "plot", id: "env-plot", role: "img", "aria-label": `Signal level over ${r.env_seconds} seconds with ${r.bursts.length} bursts` }),
+      el("div", { class: "tip", id: "env-tip", hidden: true })),
+    el("div", { class: "figure" }, el("h3", {}, `Spectrum, ${r.spectrum.span_khz} kHz around ${r.freq_mhz} MHz (dB)`),
+      el("canvas", { class: "plot", id: "spec-plot", role: "img", "aria-label": `Spectrum, ${s.occupied_khz} kHz wide signal` })));
+  const names = [["explore", "Explore"], ["bytes", `Bytes (${r.bursts.filter((b) => b.bits).length})`], ["protocols", `Protocols (${r.rtl433.count})`],
+    ["messages", `Messages (${(r.multimon.lines || []).length})`], ["analyzer", "Analyzer"], ["signal", "Signal"]];
+  root.append(el("div", { class: "rtabs", role: "tablist" }, names.map(([id, text]) =>
+    el("button", { type: "button", role: "tab", "aria-selected": String(view.tab === id), onclick: () => { view.tab = id; renderResult(); } }, text))));
+  const panel = el("div", { class: "rpanel", role: "tabpanel" });
+  root.append(panel);
+  ({ explore: renderExplore, bytes: renderBytes, protocols: renderProtocols, messages: renderMessages, analyzer: renderAnalyzer, signal: renderSignal }[view.tab] || renderSignal)(panel, r);
+  drawResultFigures();
+}
+
+function chips(b) {
+  const out = [];
+  if (b.mod) out.push(b.mod);
+  if (b.baud) out.push(`${Math.round(b.baud)} baud`);
+  if (b.coding) out.push(b.coding);
+  if (b.confidence != null && b.bits) out.push(`conf ${Math.round(b.confidence * 100)}%`);
+  if (b.dev_khz != null && b.mod === "FSK") out.push(`±${b.dev_khz} kHz`);
+  if (b.depth_db != null && b.mod === "OOK") out.push(`${b.depth_db} dB depth`);
+  out.push(`+${b.snr_db} dB`);
+  return out.map((t) => el("span", { class: "tag" }, t));
+}
+
+function renderBytes(panel, r) {
+  const sel = (id, label, opts, cur, onchange) => el("label", {}, label,
+    el("select", { id, onchange: (e) => onchange(e.target.value) }, opts.map(([v, t]) => el("option", { value: v, selected: String(cur) === String(v) }, t))));
+  const check = (label, cur, onchange) => el("label", {}, el("input", { type: "checkbox", checked: cur, onchange: (e) => onchange(e.target.checked) }), label);
+  panel.append(el("div", { class: "tools" },
+    sel("v-view", "View", [["auto", "Auto"], ["NRZ", "NRZ (as sliced)"], ["Manchester", "Manchester"], ["PWM", "Pulse width"]], view.view, (v) => { view.view = v; renderResult(); }),
+    check("Invert", view.invert, (v) => { view.invert = v; renderResult(); }),
+    check("LSB first", view.lsb, (v) => { view.lsb = v; renderResult(); }),
+    sel("v-off", "Start at bit", [["auto", "Auto (after preamble)"], ...[0, 1, 2, 3, 4, 5, 6, 7].map((n) => [n, String(n)])], view.offset, (v) => { view.offset = v; renderResult(); })));
+  const bursts = r.bursts || [];
+  if (!bursts.length && !r.rtl433.flex.length) {
+    panel.append(el("p", { class: "note" }, r.signal.continuous ? "A steady carrier: there are no bursts to slice." : "No bursts above the noise in this window. Try a longer window, or a moment when the transmitter is active."));
+    return;
+  }
+  const all = [];
+  bursts.forEach((b, i) => {
+    const card = el("div", { class: "burst" }, el("header", {}, el("strong", {}, `Burst ${i + 1}`), el("span", { class: "tag" }, `@ ${b.start_ms} ms`), el("span", { class: "tag" }, `${b.dur_ms} ms`), chips(b)));
+    if (!b.bits) {
+      card.append(el("p", { class: "note-small" }, b.note || (b.mod ? "No clear symbol rate in this burst." : "Neither amplitude nor frequency keying found in this burst.")));
+    } else {
+      const v = burstBits(b);
+      const bytes = bitsToBytes(v.bits, { invert: view.invert, lsb: view.lsb, offset: v.offset });
+      all.push(bytes);
+      const skipped = v.bits.slice(0, v.offset), used = v.bits.slice(v.offset);
+      const group = (s) => s.replace(/(.{8})/g, "$1 ");
+      card.append(
+        el("p", { class: "note-small" }, `${bytes.length} bytes · ${v.name} view · starting at bit ${v.offset}${v.auto ? " (after the preamble)" : ""}`),
+        el("pre", { class: "hex", tabindex: "0", "aria-label": "hex dump" }, hexdump(bytes)),
+        el("details", {}, el("summary", {}, `Bits (${v.bits.length})`),
+          el("div", { class: "bits", "aria-label": "bit string" }, el("span", { class: "skip" }, group(skipped)), el("span", { class: "used" }, group(used)))),
+        el("div", { class: "tools", style: "margin-top:0.4rem" },
+          el("button", { type: "button", class: "small quiet", onclick: () => copyText([...bytes].map((x) => x.toString(16).padStart(2, "0")).join("")) }, "Copy hex"),
+          el("button", { type: "button", class: "small quiet", onclick: () => copyText(v.bits) }, "Copy bits"),
+          el("button", { type: "button", class: "small quiet", onclick: () => download(`burst${i + 1}-${r.freq_mhz}MHz.bin`, bytes) }, "Save .bin")));
+    }
+    panel.append(card);
+  });
+  const same = all.length > 1 && all.every((a) => a.length === all[0].length && a.every((x, i) => x === all[0][i]));
+  if (same) panel.prepend(el("p", { class: "note" }, `All ${all.length} bursts carry the same bytes: a repeating packet. That is how a real device sounds.`));
+  for (const f of r.rtl433.flex) {
+    if (!f.rows.length) continue;
+    const text = f.rows.map((row) => {
+      const m = /^\{(\d+)\}([0-9a-f]*)$/i.exec(row);
+      if (!m) return row;
+      const bytes = Uint8Array.from((m[2].match(/../g) || []).map((h) => parseInt(h, 16)));
+      return `${row}\n${hexdump(bytes)}`;
+    }).join("\n\n");
+    panel.append(el("div", { class: "burst" }, el("header", {}, el("strong", {}, "rtl_433 bit rows"), el("span", { class: "tag" }, f.spec)),
+      el("p", { class: "note-small" }, "From rtl_433's own pulse analyzer and flex decoder: {bits}hex."), el("pre", { class: "hex", tabindex: "0" }, text)));
+  }
+}
+
+function renderProtocols(panel, r) {
+  const evs = r.rtl433.events;
+  if (!evs.length) { panel.append(el("p", { class: "note" }, "No rtl_433 protocol (about 250 of them) matched in this window. That is normal for anything that is not an ISM sensor.")); return; }
+  panel.append(el("p", { class: "note" }, `${r.rtl433.count} message(s) decoded by rtl_433 ${r.rtl433.error ? "(" + r.rtl433.error + ")" : ""}`));
+  for (const e of evs) {
+    const { time, model, ...rest } = e;
+    const fields = Object.entries(rest).filter(([k]) => !["mic", "mod", "freq", "freq1", "freq2", "rssi", "snr", "noise"].includes(k));
+    panel.append(el("div", { class: "ev" }, el("strong", {}, model || "?"), time ? el("span", { class: "tag", style: "margin-left:0.5rem" }, String(time).slice(11, 19)) : null,
+      el("div", { class: "fields" }, fields.map(([k, v]) => el("span", { class: "tag" }, `${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`))),
+      el("details", {}, el("summary", {}, "Raw JSON"), el("pre", {}, JSON.stringify(e, null, 1)))));
+  }
+}
+
+function renderMessages(panel, r) {
+  const m = r.multimon;
+  if (!m.ran) { panel.append(el("p", { class: "note" }, `multimon-ng did not run: ${m.reason}.`)); }
+  else if (!m.lines.length) panel.append(el("p", { class: "note" }, "multimon-ng ran on the FM-demodulated channel and found no AFSK/APRS, DTMF, EAS, selcall or X10 in this window."));
+  else panel.append(el("pre", {}, m.lines.join("\n")));
+  panel.append(el("p", { class: "note-small" }, "Pager protocols (POCSAG, FLEX) are deliberately not decoded: those are private messages between people. The Bytes tab still slices any burst to bits."));
+}
+
+function renderAnalyzer(panel, r) {
+  panel.append(r.rtl433.analyze ? el("pre", {}, r.rtl433.analyze) : el("p", { class: "note" }, "rtl_433's pulse analyzer printed nothing: it found no pulse package in this window."));
+}
+
+function renderSignal(panel, r) {
+  const s = r.signal;
+  const rows = [["Window", `${s.seconds} s at ${r.rate / 1000} kS/s, centered on ${r.freq_mhz} MHz`], ["Noise floor", `${s.floor_db} dB`], ["Peak", `${s.peak_db} dB (+${s.snr_db} dB)`],
+    ["Occupied", `${s.occupied_khz} kHz, ${s.offset_khz >= 0 ? "+" : ""}${s.offset_khz} kHz from center`], ["Shape", s.continuous ? "steady carrier (constant level)" : `${r.bursts.length} burst(s)`]];
+  panel.append(el("dl", { class: "kv" }, rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+  if (r.bursts.length) {
+    panel.append(el("table", {}, el("thead", {}, el("tr", {}, ["#", "Start", "Length", "Modulation", "Rate", "Bits"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, r.bursts.map((b, i) => el("tr", {}, el("td", { class: "num" }, i + 1), el("td", { class: "num" }, `${b.start_ms} ms`), el("td", { class: "num" }, `${b.dur_ms} ms`),
+        el("td", {}, b.mod || "none"), el("td", { class: "num" }, b.baud ? `${Math.round(b.baud)} baud` : "–"), el("td", { class: "num" }, b.bits ? b.bits.length : "–"))))));
+  }
+}
+
+// ---- explore: modulation hypotheses in both domains ---------------------------------------------------------------
+const xview = { hyp: null, trace: "iq", spec: "channel" };
+const TRACES = { iq: "I and Q", env: "Envelope |y|", freq: "Instantaneous frequency", phase: "Unwrapped phase" };
+const SPECS = { channel: "Channel spectrum", env_sq: "Spectrum of |y|² (baud lines)", "2": "Spectrum of y² (BPSK carrier line)", "4": "Spectrum of y⁴ (QPSK carrier line)" };
+
+function renderExplore(panel, r) {
+  const x = r.explore;
+  if (!x || x.error) { panel.append(el("p", { class: "note" }, x && x.error ? `Exploration failed: ${x.error}` : "No exploration data in this result.")); return; }
+  panel.append(el("p", { class: "note-small" }, "Structure only: this measures how the signal is built (modulation family, symbol rate, levels), in both domains. It does not recover message content or keys. Fits are from a short 250 kS/s window and are hints, not proofs; noise, filtering and interference all move them."));
+  if (!x.hypotheses.length) { panel.append(el("p", { class: "note" }, x.note || "Nothing to study in this window.")); if (x.waterfall) panel.append(waterfallFigure(x)); return; }
+  if (!xview.hyp || !x.hypotheses.some((h) => h.id === xview.hyp) || xview.forResult !== shown) { xview.hyp = x.hypotheses[0].id; xview.forResult = shown; }
+  const h = x.hypotheses.find((q) => q.id === xview.hyp);
+  const pick = el("select", { id: "x-hyp", onchange: (e) => { xview.hyp = e.target.value; renderResult(); } },
+    x.hypotheses.map((q, i) => el("option", { value: q.id, selected: q.id === xview.hyp }, `${q.name}: ${Math.round(q.fit * 100)}% fit${i === 0 && q.fit >= 0.3 ? "  ← best" : ""}`)));
+  panel.append(el("div", { class: "tools" }, el("label", {}, "Try demodulating as ", pick),
+    el("span", { class: "fitbar", title: "fit" }, el("i", { style: `width:${Math.round(h.fit * 100)}%` }))));
+  panel.append(el("p", { class: "note-small" }, h.notes));
+  panel.append(el("dl", { class: "kv" }, Object.entries(h.metrics).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+  panel.append(el("div", { class: "cols" },
+    el("div", {}, el("h3", { style: "margin:1rem 0 0.2rem;font-size:1rem" }, "Time domain"),
+      el("div", { class: "tools" }, el("label", {}, "Trace ", el("select", { onchange: (e) => { xview.trace = e.target.value; drawExplore(r); } }, Object.entries(TRACES).map(([k, t]) => el("option", { value: k, selected: k === xview.trace }, t))))),
+      el("div", { class: "figure" }, el("canvas", { class: "plot sm", id: "x-time", role: "img", "aria-label": "Time-domain trace" })),
+      el("div", { class: "figure" }, el("h3", {}, h.plot.type === "iq" ? "Constellation after carrier recovery (hollow = ideal points)" : h.plot.type === "levels" ? "Eye diagram (two symbols wide) and level histogram" : "Histogram"),
+        el("canvas", { class: `plot ${h.plot.type === "iq" ? "sq" : ""}`, id: "x-hyp-plot", role: "img", "aria-label": h.name })),
+    ),
+    el("div", {}, el("h3", { style: "margin:1rem 0 0.2rem;font-size:1rem" }, "Frequency domain"),
+      el("div", { class: "tools" }, el("label", {}, "Spectrum ", el("select", { onchange: (e) => { xview.spec = e.target.value; drawExplore(r); } }, Object.entries(SPECS).map(([k, t]) => el("option", { value: k, selected: k === xview.spec }, t))))),
+      el("div", { class: "figure" }, el("canvas", { class: "plot sm", id: "x-spec", role: "img", "aria-label": "Spectrum" })),
+      el("div", { class: "figure" }, el("h3", {}, "Waterfall of the whole window (time down, frequency across)"), waterfallCanvas()))));
+  // measurements table
+  const rows = [];
+  for (const b of x.baud_lines) rows.push(["Symbol-rate line", `${b.hz.toFixed(0)} Hz`, `+${b.prominence_db} dB (${b.source})`]);
+  for (const l of x.freq.power_lines) rows.push([`Line in x^${l.k}`, `${l.hz.toFixed(0)} Hz`, `+${l.prominence_db} dB${l.k === 1 ? " (the carrier)" : ""}`]);
+  if (x.cumulants) rows.push(["Cumulants (|C40|, C42)", `${x.cumulants.c40_abs}, ${x.cumulants.c42}`, "theory: BPSK 2, -2 · QPSK 1, -1 · 8-PSK 0, -1 · 16-QAM 0.68, -0.68 · 64-QAM 0.62, -0.62"]);
+  rows.push(["Envelope kurtosis", String(x.stats.env_kurtosis), "1 = constant envelope, 2 = Rayleigh (noise, OFDM)"]);
+  rows.push(["Envelope variation", String(x.stats.env_cv), "near 0: constant envelope (FM, FSK, PSK without shaping)"]);
+  rows.push(["Spectral flatness", `${x.stats.spectral_flatness_db} dB`, "small spread inside the band: OFDM-like"]);
+  panel.append(el("table", {}, el("thead", {}, el("tr", {}, ["Measurement", "Value", "Meaning"].map((t) => el("th", {}, t)))), el("tbody", {}, rows.map((q) => el("tr", {}, el("td", {}, q[0]), el("td", { class: "num" }, q[1]), el("td", { class: "note" }, q[2]))))));
+  requestAnimationFrame(() => drawExplore(r));
+}
+
+function waterfallCanvas() { return el("canvas", { class: "plot sm click", id: "x-wf", role: "img", "aria-label": "Waterfall", style: "height:12rem" }); }
+function waterfallFigure(x) { const c = waterfallCanvas(); requestAnimationFrame(() => drawWaterfall(c, x.waterfall)); return el("div", { class: "figure" }, c); }
+
+function lineChart(canvas, series, o) {
+  const { ctx, w, h } = setup(canvas);
+  const pad = { l: 44, r: 10, t: 8, b: 22 };
+  let y0 = Infinity, y1 = -Infinity;
+  for (const s of series) for (const v of s.y) { if (v < y0) y0 = v; if (v > y1) y1 = v; }
+  if (!(y1 > y0)) { y0 -= 1; y1 += 1; }
+  const padv = (y1 - y0) * 0.06; y0 -= padv; y1 += padv;
+  const X = (i, n) => pad.l + i / Math.max(1, n - 1) * (w - pad.l - pad.r), Y = (v) => h - pad.b - (v - y0) / (y1 - y0) * (h - pad.t - pad.b);
+  ctx.font = "11px system-ui, sans-serif"; ctx.strokeStyle = css("--edge"); ctx.fillStyle = css("--note"); ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { const v = y0 + (y1 - y0) * i / 4; ctx.beginPath(); ctx.moveTo(pad.l, Y(v) + 0.5); ctx.lineTo(w - pad.r, Y(v) + 0.5); ctx.stroke(); ctx.textAlign = "right"; ctx.fillText(Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2), pad.l - 5, Y(v) + 4); }
+  for (let i = 0; i <= 4; i++) { ctx.textAlign = i === 0 ? "left" : i === 4 ? "right" : "center"; ctx.fillText(o.xlabel(i / 4), pad.l + i / 4 * (w - pad.l - pad.r), h - 6); }
+  series.forEach((s, k) => {
+    ctx.strokeStyle = s.color || css("--series"); ctx.lineWidth = 1.6; ctx.lineJoin = "round"; ctx.setLineDash(s.dash || []); ctx.beginPath();
+    s.y.forEach((v, i) => (i ? ctx.lineTo(X(i, s.y.length), Y(v)) : ctx.moveTo(X(i, s.y.length), Y(v)))); ctx.stroke(); ctx.setLineDash([]);
+    if (series.length > 1) { ctx.fillStyle = s.color || css("--series"); ctx.textAlign = "left"; ctx.fillText(s.name, pad.l + 6 + k * 70, pad.t + 12); }
+  });
+  if (o.marks) for (const m of o.marks) { const px = pad.l + m.at * (w - pad.l - pad.r); ctx.strokeStyle = css("--note"); ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(px, pad.t); ctx.lineTo(px, h - pad.b); ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle = css("--text"); ctx.textAlign = "left"; ctx.fillText(m.label, px + 3, pad.t + 12); }
+}
+
+function drawExplore(r) {
+  const x = r.explore;
+  if (!x || !$("x-time")) return;
+  const t = x.time, ink = css("--text"), ser = css("--series");
+  const tx = (f) => `${(f * t.ms).toFixed(1)} ms`;
+  const T = { iq: [{ y: t.i, name: "I", color: ser }, { y: t.q, name: "Q", color: "#9fb8d8" }], env: [{ y: t.env, name: "|y|" }], freq: [{ y: t.freq_khz, name: "kHz" }], phase: [{ y: t.phase, name: "rad" }] };
+  lineChart($("x-time"), T[xview.trace], { xlabel: tx });
+  // spectrum
+  let ser2, xl, marks;
+  if (xview.spec === "channel") { ser2 = [{ y: x.freq.channel_db }]; xl = (f) => `${((f - 0.5) * x.freq.span_khz).toFixed(0)} kHz`; }
+  else if (xview.spec === "env_sq") { ser2 = [{ y: x.freq.env_sq.db }]; xl = (f) => `${(f * x.freq.env_sq.max_khz).toFixed(1)} kHz`;
+    marks = x.baud_lines.slice(0, 3).filter((b) => b.hz / 1000 < x.freq.env_sq.max_khz).map((b) => ({ at: b.hz / 1000 / x.freq.env_sq.max_khz, label: `${(b.hz / 1000).toFixed(1)}k` })); }
+  else { const p = x.freq.power_spectra[xview.spec]; ser2 = p ? [{ y: p.db }] : [{ y: [0, 0] }]; xl = (f) => `${((f - 0.5) * (p ? p.span_khz : 1)).toFixed(1)} kHz`; }
+  lineChart($("x-spec"), ser2, { xlabel: xl, marks });
+  if ($("x-wf") && x.waterfall) drawWaterfall($("x-wf"), x.waterfall);
+  // hypothesis plot
+  const h = x.hypotheses.find((q) => q.id === xview.hyp), c = $("x-hyp-plot");
+  if (!h || !c) return;
+  const S = setup(c), W = S.w, H = S.h, cx = S.ctx;
+  cx.font = "11px system-ui, sans-serif";
+  if (h.plot.type === "iq") {
+    const R = 1.7, X = (v) => W / 2 + v / R * (W / 2 - 14), Y = (v) => H / 2 - v / R * (H / 2 - 14);
+    cx.strokeStyle = css("--edge"); cx.lineWidth = 1; for (let g = -1; g <= 1; g++) { cx.beginPath(); cx.moveTo(X(g), 8); cx.lineTo(X(g), H - 8); cx.moveTo(8, Y(g)); cx.lineTo(W - 8, Y(g)); cx.stroke(); }
+    cx.fillStyle = "rgba(208, 143, 60, 0.35)"; for (const [i, q] of h.plot.points) { cx.beginPath(); cx.arc(X(i), Y(q), 2.2, 0, 7); cx.fill(); }
+    cx.strokeStyle = ink; cx.lineWidth = 1.5; for (const [i, q] of h.plot.ideal) { cx.beginPath(); cx.arc(X(i), Y(q), 5, 0, 7); cx.stroke(); }
+  } else if (h.plot.type === "levels") {
+    const eh = H * 0.62, hist = h.plot.hist, mx = Math.max(...hist, 1);
+    const all = h.plot.eye.flat(), lo = Math.min(...all, h.plot.lo), hi = Math.max(...all, h.plot.hi), Y = (v) => eh - 6 - (v - lo) / (hi - lo || 1) * (eh - 14);
+    cx.strokeStyle = "rgba(208, 143, 60, 0.28)"; cx.lineWidth = 1;
+    for (const tr of h.plot.eye) { cx.beginPath(); tr.forEach((v, i) => { const px = 40 + i / (tr.length - 1) * (W - 50); i ? cx.lineTo(px, Y(v)) : cx.moveTo(px, Y(v)); }); cx.stroke(); }
+    cx.strokeStyle = ink; cx.setLineDash([4, 4]); for (const l of h.plot.levels) { cx.beginPath(); cx.moveTo(40, Y(l)); cx.lineTo(W - 10, Y(l)); cx.stroke(); } cx.setLineDash([]);
+    cx.fillStyle = css("--note"); cx.textAlign = "right"; cx.fillText(`${hi.toFixed(1)}${h.plot.unit}`, 36, 14); cx.fillText(`${lo.toFixed(1)}${h.plot.unit}`, 36, eh - 6);
+    const bw = (W - 50) / hist.length; cx.fillStyle = ser; hist.forEach((c2, i) => { const bh = c2 / mx * (H - eh - 24); cx.fillRect(40 + i * bw, H - 14 - bh, Math.max(1, bw - 1), bh); });
+    cx.fillStyle = css("--note"); cx.textAlign = "left"; cx.fillText("levels (value histogram)", 40, eh + 12);
+  } else {
+    const hist = x.hist[h.plot.kind].counts, mx = Math.max(...hist, 1), bw = (W - 50) / hist.length;
+    cx.fillStyle = ser; hist.forEach((c2, i) => { const bh = c2 / mx * (H - 30); cx.fillRect(40 + i * bw, H - 18 - bh, Math.max(1, bw - 1), bh); });
+    const hd = x.hist[h.plot.kind]; cx.fillStyle = css("--note"); cx.textAlign = "left"; cx.fillText(`${hd.lo}${hd.unit ? " " + hd.unit : ""}`, 40, H - 4); cx.textAlign = "right"; cx.fillText(`${hd.hi}${hd.unit ? " " + hd.unit : ""}`, W - 10, H - 4);
+  }
+}
+
+function drawWaterfall(canvas, wf) {
+  const S = setup(canvas), W = S.w, H = S.h, ctx = S.ctx, cw = W / wf.cols, rh = H / wf.rows;
+  const ramp = (t) => { t = Math.max(0, Math.min(1, t)); return `rgb(${Math.round(28 + 200 * t ** 0.8)},${Math.round(25 + 130 * t ** 1.3)},${Math.round(20 + 40 * t ** 2.2)})`; };
+  wf.db.forEach((row, r) => row.forEach((v, c) => { ctx.fillStyle = ramp((v - wf.lo_db) / (wf.hi_db - wf.lo_db || 1)); ctx.fillRect(c * cw, r * rh, Math.ceil(cw), Math.ceil(rh)); }));
+  ctx.fillStyle = "rgba(244,239,230,0.75)"; ctx.font = "11px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.fillText(`${-wf.span_khz / 2} kHz`, 4, H - 4); ctx.textAlign = "right"; ctx.fillText(`+${wf.span_khz / 2} kHz`, W - 4, H - 4); ctx.textAlign = "left"; ctx.fillText("0 s", 4, 12); ctx.fillText(`${wf.seconds} s`, 4, H - 16);
+}
+
+// ---- result figures ---------------------------------------------------------------------------------------
+function setup(canvas) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+function drawResultFigures(hover) {
+  if (!shown || !$("env-plot")) return;
+  const r = shown.r;
+  const pad = { l: 40, r: 10, t: 10, b: 22 };
+  { // envelope
+    const { ctx, w, h } = setup($("env-plot"));
+    const ys = r.envelope_db, n = ys.length;
+    if (!n) return;
+    const y0 = Math.floor(Math.min(...ys) / 10) * 10, y1 = Math.ceil(Math.max(...ys) / 10) * 10 || y0 + 10;
+    const T = r.env_seconds, X = (t) => pad.l + t / T * (w - pad.l - pad.r), Y = (db) => h - pad.b - (db - y0) / (y1 - y0 || 1) * (h - pad.t - pad.b);
+    ctx.font = "11px system-ui, sans-serif"; ctx.strokeStyle = css("--edge"); ctx.fillStyle = css("--note"); ctx.lineWidth = 1;
+    for (let db = y0; db <= y1; db += 10) { ctx.beginPath(); ctx.moveTo(pad.l, Y(db) + 0.5); ctx.lineTo(w - pad.r, Y(db) + 0.5); ctx.stroke(); ctx.textAlign = "right"; ctx.fillText(String(db), pad.l - 6, Y(db) + 4); }
+    for (let i = 0; i <= 5; i++) { const t = T * i / 5; ctx.textAlign = i === 0 ? "left" : i === 5 ? "right" : "center"; ctx.fillText(`${t.toFixed(1)} s`, X(t), h - 6); }
+    ctx.fillStyle = "rgba(208, 143, 60, 0.18)";
+    r.burst_spans.forEach(([a, b]) => ctx.fillRect(X(a), pad.t, Math.max(2, X(b) - X(a)), h - pad.t - pad.b));
+    ctx.strokeStyle = css("--series"); ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.beginPath();
+    ys.forEach((db, i) => (i ? ctx.lineTo(X(i / n * T), Y(db)) : ctx.moveTo(X(0), Y(db)))); ctx.stroke();
+    ctx.fillStyle = css("--text"); ctx.textAlign = "center";
+    r.burst_spans.slice(0, 10).forEach(([a, b], i) => ctx.fillText(String(i + 1), (X(a) + X(b)) / 2, pad.t + 10));
+    if (hover != null) { ctx.strokeStyle = css("--note"); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hover + 0.5, pad.t); ctx.lineTo(hover + 0.5, h - pad.b); ctx.stroke(); }
+    drawResultFigures.env = { pad, w, T, ys };
+  }
+  { // spectrum
+    const { ctx, w, h } = setup($("spec-plot"));
+    const ys = r.spectrum.db, n = ys.length, span = r.spectrum.span_khz;
+    const y0 = Math.floor(Math.min(...ys) / 10) * 10, y1 = Math.ceil(Math.max(...ys) / 10) * 10 || y0 + 10;
+    const X = (khz) => pad.l + (khz + span / 2) / span * (w - pad.l - pad.r), Y = (db) => h - pad.b - (db - y0) / (y1 - y0 || 1) * (h - pad.t - pad.b);
+    ctx.font = "11px system-ui, sans-serif"; ctx.strokeStyle = css("--edge"); ctx.fillStyle = css("--note"); ctx.lineWidth = 1;
+    for (let db = y0; db <= y1; db += 10) { ctx.beginPath(); ctx.moveTo(pad.l, Y(db) + 0.5); ctx.lineTo(w - pad.r, Y(db) + 0.5); ctx.stroke(); ctx.textAlign = "right"; ctx.fillText(String(db), pad.l - 6, Y(db) + 4); }
+    for (let i = 0; i <= 4; i++) { const k = -span / 2 + span * i / 4; ctx.textAlign = i === 0 ? "left" : i === 4 ? "right" : "center"; ctx.fillText(`${k > 0 ? "+" : ""}${k.toFixed(0)} kHz`, X(k), h - 6); }
+    const s = r.signal, half = s.occupied_khz / 2;
+    ctx.fillStyle = "rgba(208, 143, 60, 0.15)"; ctx.fillRect(X(s.offset_khz - half), pad.t, X(s.offset_khz + half) - X(s.offset_khz - half), h - pad.t - pad.b);
+    ctx.strokeStyle = css("--series"); ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.beginPath();
+    ys.forEach((db, i) => { const k = -span / 2 + (i + 0.5) / n * span; i ? ctx.lineTo(X(k), Y(db)) : ctx.moveTo(X(k), Y(db)); }); ctx.stroke();
+  }
+}
+document.addEventListener("pointermove", (e) => {
+  const c = $("env-plot"), m = drawResultFigures.env;
+  if (!c || e.target !== c || !m) return;
+  const r = c.getBoundingClientRect(), x = e.clientX - r.left;
+  const t = Math.max(0, Math.min(m.T, (x - m.pad.l) / (m.w - m.pad.l - m.pad.r) * m.T));
+  const i = Math.min(m.ys.length - 1, Math.floor(t / m.T * m.ys.length));
+  drawResultFigures(x);
+  const tip = $("env-tip"); tip.hidden = false; tip.textContent = `${t.toFixed(2)} s · ${m.ys[i]} dB`;
+  tip.style.left = `${Math.min(x + 12, r.width - tip.offsetWidth - 4)}px`; tip.style.top = `${e.clientY - r.top + 26}px`;
+});
+document.addEventListener("pointerout", (e) => { if (e.target === $("env-plot")) { $("env-tip").hidden = true; drawResultFigures(); } });
+
+// ---- auto-decode ---------------------------------------------------------------------------------------------
+let autoStop = false;
+$("auto-stop").addEventListener("click", () => { autoStop = true; $("auto-msg").textContent = "Stopping after this one…"; });
+$("auto-go").addEventListener("click", async () => {
+  if (!last || !last.peaks.length) return;
+  const n = Number($("auto-n").value), secs = Number($("auto-s").value);
+  // real-width signals first; spurs only fill what is left over
+  const peaks = [...last.peaks.filter((p) => !isSpur(p)), ...last.peaks.filter(isSpur)].slice(0, n);
+  autoStop = false;
+  $("auto-go").hidden = true; $("auto-stop").hidden = false; $("auto-bar").hidden = false; $("auto-table").hidden = false;
+  const rows = $("auto-rows"); rows.replaceChildren();
+  const bar = $("auto-bar").firstElementChild, msg = $("auto-msg");
+  startWork("Auto-decode", secs + 8, true);
+  work.n = peaks.length; work.frac = 0;
+  try {
+    for (let i = 0; i < peaks.length && !autoStop; i++) {
+      const p = peaks[i], k = key(p.freq_mhz);
+      bar.style.width = `${i / peaks.length * 100}%`;
+      work.frac = i; work.label = `Auto-decode ${i + 1} of ${peaks.length}`;
+      msg.className = "working"; msg.textContent = `Decoding ${i + 1} of ${peaks.length}: ${k} MHz (${secs} s)…`;
+      const row = el("tr", { "data-mhz": p.freq_mhz }, el("td", { class: "num" }, k), el("td", { class: "working" }, "capturing…"), el("td", {}));
+      rows.append(row); syncSelection();
+      try {
+        const r = await runAnalyze(p.freq_mhz, secs);
+        const [icon, label] = KINDS[r.verdict.kind] || KINDS.unknown;
+        row.replaceChildren(el("td", { class: "num" }, k), el("td", {}, el("strong", {}, `${icon} ${label}: `), r.verdict.text),
+          el("td", {}, el("button", { type: "button", class: "small", onclick: () => showResult(k) }, "Open"),
+            el("button", { type: "button", class: "small quiet job", onclick: () => listen(p.freq_mhz, schemeFor(p.freq_mhz, r.signal.occupied_khz)) }, "Listen")));
+      } catch (e) {
+        row.replaceChildren(el("td", { class: "num" }, k), el("td", { class: "err" }, e.message), el("td", {}));
+        if (!e.busy) break;
+      }
+    }
+    bar.style.width = "100%";
+    msg.className = "note"; msg.textContent = autoStop ? "Stopped." : `Done: ${peaks.length} peaks.`;
+  } finally { $("auto-go").hidden = false; $("auto-stop").hidden = true; stopWork(true); }
+});
+
+// ---- sky ---------------------------------------------------------------------------------------------------------
+$("sky-go").addEventListener("click", async () => {
+  const secs = Number($("sky-secs").value) || 60, msg = $("sky-msg");
+  msg.className = "working"; msg.textContent = `Listening at 1090 MHz for ${secs} s…`;
+  $("sky-go").disabled = true; jobRunning = true; refresh();
+  try {
+    const r = await job("/api/sdr/adsb", { seconds: secs }, "Listening for aircraft", secs + 3);
+    msg.className = "note";
+    msg.textContent = r.frames && !r.valid_frames
+      ? `${r.frames} frames, none valid: only noise. 1090 MHz wants a tuned antenna with a view of the sky.`
+      : `${r.count} aircraft from ${r.valid_frames} valid frames.`;
+    const body = $("sky"); body.replaceChildren();
+    for (const a of r.aircraft) {
+      const cell = (v) => el("td", { class: "num" }, v ?? "–");
+      const pos = a.lat != null && a.lon != null ? `${Number(a.lat).toFixed(3)}, ${Number(a.lon).toFixed(3)}` : null;
+      body.append(el("tr", {}, cell(a.callsign || a.flight), cell(a.icao), cell(a.altitude_ft ?? a.altitude), cell(a.speed_kt ?? a.speed), cell(pos)));
+    }
+    $("sky-table").hidden = !r.aircraft.length;
+  } catch (e) {
+    msg.className = "err"; msg.textContent = e.message;
+  } finally { $("sky-go").disabled = false; jobRunning = false; refresh(); }
+});
+
+// ---- sensors -----------------------------------------------------------------------------------------------------
+$("ism-go").addEventListener("click", async () => {
+  const secs = Number($("ism-secs").value) || 60, freq = Number($("ism").value), msg = $("ism-msg");
+  msg.className = "working"; msg.textContent = `Listening at ${freq} MHz for ${secs} s…`;
+  $("ism-go").disabled = true; jobRunning = true; refresh();
+  try {
+    const r = await job("/api/sdr/decode", { freq_mhz: freq, seconds: secs }, `Listening for sensors at ${freq} MHz`, secs + 5);
+    msg.className = "note";
+    const kinds = Object.entries(r.by_model || {}).map(([k, n]) => `${k} ×${n}`).join(", ");
+    msg.textContent = r.count ? `${r.count} messages: ${kinds}.` : "Nothing decoded. No sensors in range, or the antenna cannot hear them.";
+    const body = $("ism"); body.replaceChildren();
+    for (const ev of (r.events || []).slice(-40).reverse()) {
+      const { time, model, ...rest } = ev;
+      const reading = Object.entries(rest).filter(([k]) => !["mic", "mod", "freq", "rssi", "snr", "noise"].includes(k)).map(([k, v]) => `${k} ${v}`).join(" · ");
+      body.append(el("tr", {}, el("td", {}, time ? String(time).slice(11, 19) : "–"), el("td", {}, model || "?"), el("td", {}, reading)));
+    }
+    $("ism-table").hidden = !(r.events || []).length;
+  } catch (e) {
+    msg.className = "err"; msg.textContent = e.message;
+  } finally { $("ism-go").disabled = false; jobRunning = false; refresh(); }
+});
+</script>
+</body>
+</html>

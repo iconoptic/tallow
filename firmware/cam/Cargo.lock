@@ -1431,7 +1431,16 @@ version = "0.1.0"
 dependencies = [
  "embuild",
  "esp-idf-svc",
+ "tallow-cam-hal",
  "tallow-mesh-core",
+]
+
+[[package]]
+name = "tallow-cam-hal"
+version = "0.1.0"
+dependencies = [
+ "embuild",
+ "esp-idf-svc",
 ]
 
 [[package]]

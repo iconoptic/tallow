@@ -12,6 +12,8 @@
   #map { width: 100%; height: auto; margin-top: 1rem; background: #1c1914; border-radius: var(--radius); touch-action: none; }
   #map text { fill: var(--text); font-size: 14px; font-family: system-ui, sans-serif; }
   #lanes { margin-top: 1rem; min-height: 12rem; }
+  #versions { list-style: none; margin: 0.4rem 0 0; padding: 0; }
+  #versions li { margin: 0.15rem 0; }
   .vis-timeline { border-color: var(--edge); background: var(--chip); color: var(--text); }
   .vis-time-axis .vis-text { color: var(--note); }
   .vis-grid.vis-minor, .vis-grid.vis-major { border-color: var(--edge); }
@@ -35,6 +37,9 @@
   </div>
   <p id="summary" class="note"></p>
   <svg id="map" viewBox="0 0 1000 640" role="img" aria-label="Nodes and where addresses were heard"></svg>
+  <p class="note">Click a node to update that one. Drag it to place it. <a href="/ota">Firmware update</a></p>
+  <p id="firmware-state" class="note" role="status"></p>
+  <ul id="versions"></ul>
   <p id="band" class="note"></p>
   <div id="lanes"></div>
   <p id="empty" class="note" hidden>Nothing heard in this window.</p>
@@ -49,6 +54,8 @@ const summaryEl = document.getElementById("summary");
 const mapEl = document.getElementById("map");
 const bandEl = document.getElementById("band");
 const lanesEl = document.getElementById("lanes");
+const versionsEl = document.getElementById("versions");
+const firmwareStateEl = document.getElementById("firmware-state");
 const emptyEl = document.getElementById("empty");
 const passesEl = document.getElementById("passes");
 const colors = {};
@@ -62,6 +69,8 @@ let anchors = {};
 let lastFix = {};
 let drag = null;
 let dragAt = null;
+let dragFrom = null;
+let firmware = null;
 let timeline = null;
 let itemSet = null;
 let groupSet = null;
@@ -74,6 +83,28 @@ function clamp(value) {
   if (value < 0) return 0;
   if (value > 1) return 1;
   return value;
+}
+
+function versionText(node) {
+  if (typeof node.running !== "number" || typeof node.floor !== "number") return "version not reported";
+  const name = node.product === 1 ? "node" : node.product === 2 ? "camera" : "product " + node.product;
+  return name + ", version " + node.running + ", floor " + node.floor;
+}
+
+function markOf(node) {
+  const rows = firmware && firmware.nodes || [];
+  const row = rows.find((item) => item.id === node.id);
+  return row && row.mark || "";
+}
+
+function firmwareLine() {
+  const run = firmware && firmware.run || {};
+  if (run.state === "running" && run.target) return "Reflashing " + run.target + ".";
+  const rows = firmware && firmware.nodes || [];
+  const missing = rows.filter((row) => row.mark === "missing").map((row) => row.id);
+  if (missing.length) return "Missing firmware: " + missing.join(", ") + ".";
+  if (run.lines && run.lines.length) return run.lines[run.lines.length - 1];
+  return "";
 }
 
 function colorFor(id) {
@@ -638,8 +669,17 @@ function drawMap() {
     circle.setAttribute("r", "26");
     circle.setAttribute("fill", colorFor(node.id));
     circle.setAttribute("data-node", node.id);
+    const mark = markOf(node);
+    if (mark === "reflashing") {
+      circle.setAttribute("stroke", "#e7d7b1");
+      circle.setAttribute("stroke-width", "6");
+    } else if (mark === "missing") {
+      circle.setAttribute("stroke", "#c9857a");
+      circle.setAttribute("stroke-width", "5");
+    }
     circle.addEventListener("pointerdown", (event) => {
       drag = node.id;
+      dragFrom = { x: event.clientX, y: event.clientY, moved: false };
       if (event.target.setPointerCapture && event.pointerId !== undefined) {
         event.target.setPointerCapture(event.pointerId);
       }
@@ -651,6 +691,13 @@ function drawMap() {
     text.setAttribute("text-anchor", "middle");
     text.textContent = node.label || node.id;
     mapEl.append(text);
+    const version = svg("text");
+    version.setAttribute("x", String(at.x));
+    version.setAttribute("y", String(at.y + 64));
+    version.setAttribute("text-anchor", "middle");
+    const markWord = markOf(node);
+    version.textContent = markWord ? versionText(node) + ", " + markWord : versionText(node);
+    mapEl.append(version);
   });
   const n = fit ? fit.n : exponent(nodes);
   shownTracks().forEach((track, index) => {
@@ -671,7 +718,11 @@ function drawMap() {
 }
 
 function onMove(event) {
-  if (!drag) return;
+  if (!drag || !dragFrom) return;
+  const dx = event.clientX - dragFrom.x;
+  const dy = event.clientY - dragFrom.y;
+  if (!dragFrom.moved && dx * dx + dy * dy < 16) return;
+  dragFrom.moved = true;
   const rect = mapEl.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
   dragAt = {
@@ -684,8 +735,15 @@ function onMove(event) {
 
 function onUp() {
   if (!drag) return;
+  const id = drag;
+  const moved = dragFrom && dragFrom.moved;
   drag = null;
   dragAt = null;
+  dragFrom = null;
+  if (!moved) {
+    updateNode(id);
+    return;
+  }
   const nodes = {};
   Object.keys(anchors).forEach((id) => {
     nodes[id] = { x: clamp(anchors[id].x), y: clamp(anchors[id].y) };
@@ -801,7 +859,53 @@ function render() {
   const nodes = payload.nodes || [];
   emptyEl.hidden = tracks.length !== 0 || nodes.length !== 0;
   drawMap();
+  drawVersions();
+  firmwareStateEl.textContent = firmwareLine();
   drawTimeline();
+}
+
+function updateNode(id) {
+  firmwareStateEl.textContent = "Updating " + id + "…";
+  fetch("/api/ota", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target: id }),
+  }).then((response) => response.json().then((body) => ({ ok: response.ok, body }))).then((result) => {
+    if (!result.ok) {
+      errorEl.textContent = (result.body && result.body.detail) || "The update did not start.";
+      loadFirmware();
+      return;
+    }
+    errorEl.textContent = "";
+    firmware = result.body;
+    render();
+  }).catch(() => {
+    errorEl.textContent = "The update did not start.";
+  });
+}
+
+function loadFirmware() {
+  fetch("/api/ota").then((response) => {
+    if (!response.ok) throw new Error("status");
+    return response.json();
+  }).then((body) => {
+    firmware = body;
+    if (!drag && payload) {
+      drawMap();
+      drawVersions();
+      firmwareStateEl.textContent = firmwareLine();
+    }
+  }).catch(() => {});
+}
+
+function drawVersions() {
+  versionsEl.replaceChildren();
+  (payload.nodes || []).forEach((node) => {
+    const item = document.createElement("li");
+    const markWord = markOf(node);
+    item.textContent = (node.label || node.id) + " — " + versionText(node) + (markWord ? ", " + markWord : "");
+    versionsEl.append(item);
+  });
 }
 
 function load() {
@@ -814,7 +918,6 @@ function load() {
       scrub = body.to;
       if (timeline) timeline.setCustomTime(new Date(scrub), "scrub");
     }
-    errorEl.textContent = "";
     render();
   }).catch(() => {
     errorEl.textContent = "The traffic log could not be read.";
@@ -841,7 +944,9 @@ mapEl.addEventListener("pointermove", onMove);
 mapEl.addEventListener("pointerup", onUp);
 mapEl.addEventListener("pointercancel", onUp);
 load();
+loadFirmware();
 setInterval(() => { if (windowName === "live") load(); }, REFRESH_MS);
+setInterval(loadFirmware, 2000);
 </script>
 </body>
 </html>

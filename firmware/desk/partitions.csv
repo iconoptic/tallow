@@ -1,0 +1,6 @@
+# XIAO ESP32-S3, 8 MB flash. app0 and app1 are each 0x300000. Ends below 0x800000.
+otadata,  data, ota,     0x9000,   0x2000,
+phy_init, data, phy,     0xB000,   0x1000,
+app0,     app,  ota_0,   0x10000,  0x300000,
+app1,     app,  ota_1,   0x310000, 0x300000,
+nvs,      data, nvs,     0x610000, 0x70000,

@@ -23,6 +23,7 @@ from fleet_catalog import load_reservations  # noqa: E402
 
 NODE_PORT = 6053
 MAC = re.compile(r"^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$")
+PLACE_ROLES = ("printer",)
 SLUG = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 
 
@@ -61,15 +62,29 @@ def catalog_cams(rows: list[dict], reservations: dict[str, str]) -> list[tuple[s
     return cams
 
 
+def catalog_places(rows: list[dict]) -> dict[str, str]:
+    """name -> panel place, for cams whose catalog role names one. A cam with no role has no entry."""
+    return {
+        str(row["name"]): str(row["role"])
+        for row in rows
+        if row.get("type") == "esp32s3-cam" and row.get("role") in PLACE_ROLES and "name" in row
+    }
+
+
 def sync_inventory(
     inventory: dict,
     cams: list[tuple[str, str]],
     reached: set[str],
+    places: dict[str, str] | None = None,
 ) -> tuple[dict, list[str]]:
     """Return the inventory and the lines that describe a change.
 
-    `reached` holds addresses whose node port accepted a connection.
+    `reached` holds addresses whose node port accepted a connection. `places`
+    is catalog name -> panel place. A cam that answers takes its place from the
+    catalog, so an old panel never sees a place it does not know before the cam
+    is up on a build that does.
     """
+    places = places or {}
     rows = [dict(item) for item in inventory.get("cams", []) if isinstance(item, dict)]
     notes: list[str] = []
     for name, address in cams:
@@ -79,7 +94,10 @@ def sync_inventory(
         if by_id is None and by_address is None:
             if not up:
                 continue
-            rows.append({"id": name, "name": name, "address": address})
+            added = {"id": name, "name": name, "address": address}
+            if name in places:
+                added["place"] = places[name]
+            rows.append(added)
             notes.append(f"added {name} at {address}")
             continue
         if by_id is not None and by_address is not None and by_id is not by_address:
@@ -87,6 +105,8 @@ def sync_inventory(
             old = str(by_address.get("id", ""))
             if "rotation" not in by_address and "rotation" in by_id:
                 by_address["rotation"] = by_id["rotation"]
+            if "place" not in by_address and "place" in by_id:
+                by_address["place"] = by_id["place"]
             by_address["id"] = name
             by_address["name"] = label
             rows.remove(by_id)
@@ -101,6 +121,9 @@ def sync_inventory(
         elif by_id is not None and row.get("address") != address:
             row["address"] = address
             notes.append(f"{name} address is {address}")
+        if up and name in places and row.get("place") != places[name]:
+            row["place"] = places[name]
+            notes.append(f"{name} is on the {places[name]} page")
     document = {"cams": rows}
     if "title" in inventory:
         document = {"title": inventory["title"], "cams": rows}
@@ -119,7 +142,7 @@ def node_up(address: str, port: int = NODE_PORT, timeout: float = 0.4) -> bool:
 def signature(document: dict) -> tuple:
     title = document["title"] if "title" in document else None
     cams = tuple(
-        (row.get("id"), row.get("name"), row.get("address"))
+        (row.get("id"), row.get("name"), row.get("address"), row.get("rotation"), row.get("place"))
         for row in document.get("cams", [])
         if isinstance(row, dict)
     )
@@ -140,13 +163,14 @@ def run(catalog_path: Path, reservations_path: Path, inventory_path: Path, verbo
     except (OSError, json.JSONDecodeError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
-    cams = catalog_cams(load_catalog(catalog_path), load_reservations(reservations_path))
+    rows = load_catalog(catalog_path)
+    cams = catalog_cams(rows, load_reservations(reservations_path))
     reached = {address for _name, address in cams if node_up(address)}
     if verbose:
         for name, address in cams:
             state = "up" if address in reached else "no answer"
             print(f"contact {name} {address}: {state}", file=sys.stderr)
-    updated, notes = sync_inventory(inventory, cams, reached)
+    updated, notes = sync_inventory(inventory, cams, reached, catalog_places(rows))
     for line in notes:
         print(line)
     if signature(updated) != signature(inventory):

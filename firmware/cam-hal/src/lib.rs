@@ -4,8 +4,14 @@
 //! (Pins). BOARD_ESP32S3_WROOM is the wrong pick: its PWDN on IO38 is the SD
 //! card's CMD on this board, so the pins are written out here.
 //!
-//! Frames are JPEG, 800x600 (SVGA), quality 12, with both frame buffers in
-//! PSRAM. Each `Frame` returns its buffer to the driver when it is dropped.
+//! Frames are JPEG, with both frame buffers in PSRAM. `init` is 800×600
+//! (SVGA) at quality 12. `open` selects that size or VGA. Each `Frame`
+//! returns its buffer to the driver when it is dropped.
+//!
+//! The binary that depends on this crate declares the `esp32-camera` component.
+//! `esp-idf-sys` generates the `camera` module from that binary's bindings header.
+
+#![warn(clippy::undocumented_unsafe_blocks)]
 
 use core::marker::PhantomData;
 use core::slice;
@@ -28,12 +34,44 @@ const PIN_VSYNC: i32 = 6;
 const PIN_HREF: i32 = 7;
 const PIN_PCLK: i32 = 13;
 
-/// The camera driver is global: call `init` once, then take frames from it.
+/// Output size for `Camera::open`. `init` is SVGA.
+#[derive(Clone, Copy)]
+pub enum FrameSize {
+    /// 640×480.
+    Vga,
+    /// 800×600.
+    Svga,
+}
+
+impl FrameSize {
+    /// Short name for a log line.
+    pub fn name(self) -> &'static str {
+        match self {
+            FrameSize::Vga => "vga",
+            FrameSize::Svga => "svga",
+        }
+    }
+}
+
+/// The camera driver is global: call `init` or `open` once, then take frames from it.
 pub struct Camera;
 
 impl Camera {
-    /// Starts the sensor, XCLK, and the frame buffers.
+    /// Starts the sensor at SVGA, quality 12. Same settings the station image uses.
     pub fn init() -> Result<Self, EspError> {
+        Self::open(FrameSize::Svga, 12)
+    }
+
+    /// Starts the sensor, XCLK, and the frame buffers.
+    ///
+    /// `jpeg_quality` is the esp32-camera scale, 0–63, and a lower number is
+    /// a larger JPEG. Auto exposure and auto gain stay at the driver default:
+    /// this HAL does not call `set_exposure_ctrl` or `set_gain_ctrl`.
+    pub fn open(size: FrameSize, jpeg_quality: i32) -> Result<Self, EspError> {
+        let frame_size = match size {
+            FrameSize::Vga => cam::framesize_t_FRAMESIZE_VGA,
+            FrameSize::Svga => cam::framesize_t_FRAMESIZE_SVGA,
+        };
         let config = cam::camera_config_t {
             pin_pwdn: -1,
             pin_reset: -1,
@@ -59,8 +97,8 @@ impl Camera {
             ledc_timer: cam::ledc_timer_t_LEDC_TIMER_0,
             ledc_channel: cam::ledc_channel_t_LEDC_CHANNEL_0,
             pixel_format: cam::pixformat_t_PIXFORMAT_JPEG,
-            frame_size: cam::framesize_t_FRAMESIZE_SVGA,
-            jpeg_quality: 12,
+            frame_size,
+            jpeg_quality,
             fb_count: 2,
             fb_location: cam::camera_fb_location_t_CAMERA_FB_IN_PSRAM,
             grab_mode: cam::camera_grab_mode_t_CAMERA_GRAB_LATEST,
@@ -121,6 +159,31 @@ impl Frame<'_> {
         // two fields are plain integers that the driver sets before handing it over.
         unsafe { ((*self.fb).width, (*self.fb).height) }
     }
+
+    /// Microseconds since boot of the first DMA buffer of this frame.
+    ///
+    /// This is `camera_fb_t.timestamp`, a `timeval`. In esp32-camera 2.1.7 that
+    /// struct has `buf`, `len`, `width`, `height`, `format`, and `timestamp`.
+    /// It has no exposure field and no gain field.
+    pub fn captured_us(&self) -> u64 {
+        // SAFETY: same as `size`. The driver writes `timestamp` before it
+        // hands the buffer over, and both members are plain integers.
+        unsafe {
+            let fb = &*self.fb;
+            timeval_to_us(fb.timestamp.tv_sec, fb.timestamp.tv_usec)
+        }
+    }
+}
+
+/// `tv_sec` is seconds. `tv_usec` is the leftover microseconds, normally 0–999_999.
+fn timeval_to_us(sec: i64, usec: i32) -> u64 {
+    if sec < 0 {
+        return 0;
+    }
+    let usec = i64::from(usec).clamp(0, 999_999);
+    (sec as u64)
+        .saturating_mul(1_000_000)
+        .saturating_add(usec as u64)
 }
 
 impl Drop for Frame<'_> {

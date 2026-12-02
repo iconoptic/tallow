@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slice</title>
+<link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+<main>
+  <a class="back" href="/">&larr; tallow</a>
+  <h1>Slice</h1>
+  <p class="note">Drop an STL. It is sliced here with this printer's settings, checked, and can be put on the printer's file list. Nothing starts printing: start it from Mainsail.</p>
+  <p id="error" class="err"></p>
+
+  <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose or drop an STL file">
+    <strong>Drop an STL here</strong><br><span class="note">or click to choose one</span>
+  </div>
+  <input id="pick" type="file" accept=".stl" multiple hidden>
+  <label><input id="send" type="checkbox" checked> Put it on the printer after slicing</label>
+
+  <section>
+    <h2>This session</h2>
+    <div id="jobs"></div>
+  </section>
+
+  <section>
+    <h2>Earlier files</h2>
+    <div id="files" class="note">Loading.</div>
+  </section>
+</main>
+<script>
+const dropEl = document.getElementById("drop");
+const pickEl = document.getElementById("pick");
+const sendEl = document.getElementById("send");
+const errorEl = document.getElementById("error");
+const jobsEl = document.getElementById("jobs");
+const filesEl = document.getElementById("files");
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function stat(list, label, value) {
+  if (value === undefined || value === null || value === "") return;
+  list.append(el("dt", label), el("dd", String(value)));
+}
+
+function when(seconds) {
+  return new Date(seconds * 1000).toLocaleString();
+}
+
+async function post(url, init) {
+  const response = await fetch(url, { method: "POST", cache: "no-store", ...init });
+  if (response.status === 401) {
+    location.href = "/login";
+    throw new Error("login");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || `The panel answered ${response.status}.`);
+  return data;
+}
+
+function fileActions(box, name, status) {
+  const bar = el("div", undefined, "bar");
+  const download = el("a", "Download G-code");
+  download.href = `/slice/files/${encodeURIComponent(name)}`;
+  const send = el("button", "Put on the printer");
+  send.type = "button";
+  send.className = "quiet";
+  send.addEventListener("click", async () => {
+    send.disabled = true;
+    status.textContent = "Sending.";
+    try {
+      const data = await post("/api/slice/send", {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      status.textContent = data.ok ? "On the printer's file list. Start it from Mainsail." : (data.errors || []).join(" ");
+      status.className = data.ok ? "note" : "err";
+    } catch (error) {
+      status.textContent = error.message;
+      status.className = "err";
+    }
+    send.disabled = false;
+  });
+  bar.append(download, send);
+  box.append(bar);
+}
+
+function show(job, name, result) {
+  job.replaceChildren(el("h2", name));
+  const stats = result.stats || {};
+  if (result.ok) {
+    const list = el("dl");
+    stat(list, "Time", stats.time);
+    stat(list, "Filament", stats.filament_mm ? `${(stats.filament_mm / 1000).toFixed(2)} m` : "");
+    stat(list, "Layers", stats.layers);
+    stat(list, "Height", stats.height_mm ? `${stats.height_mm} mm` : "");
+    stat(list, "Bed and nozzle", stats.bed_c ? `${stats.bed_c} C and ${stats.nozzle_c} C` : "");
+    job.append(list);
+  } else {
+    job.append(el("p", "Not usable:", "err"));
+  }
+  const problems = el("ul");
+  for (const text of result.errors || []) problems.append(el("li", text, "err"));
+  for (const text of result.warnings || []) problems.append(el("li", text, "note"));
+  if (problems.children.length) job.append(problems);
+  const status = el("p", "", "note");
+  if (result.stats && result.stats.uploaded_as && result.ok) status.textContent = "On the printer's file list. Start it from Mainsail.";
+  if (result.file && result.ok) {
+    fileActions(job, result.file, status);
+    job.append(status);
+  }
+}
+
+async function slice(file) {
+  const job = el("div", undefined, "job");
+  job.append(el("h2", file.name), el("p", "Slicing. A big part can take a minute.", "note"));
+  jobsEl.prepend(job);
+  try {
+    const query = `name=${encodeURIComponent(file.name)}${sendEl.checked ? "&send=1" : ""}`;
+    const result = await post(`/api/slice?${query}`, {
+      headers: { "content-type": "application/octet-stream" },
+      body: file,
+    });
+    show(job, file.name, result);
+  } catch (error) {
+    job.replaceChildren(el("h2", file.name), el("p", error.message, "err"));
+  }
+  loadFiles();
+}
+
+async function slicing(files) {
+  errorEl.textContent = "";
+  for (const file of files) {
+    if (!file.name.toLowerCase().endsWith(".stl")) {
+      errorEl.textContent = `${file.name} is not an STL.`;
+      continue;
+    }
+    await slice(file);
+  }
+}
+
+async function loadFiles() {
+  try {
+    const response = await fetch("/api/slice/files", { cache: "no-store" });
+    if (response.status === 401) {
+      location.href = "/login";
+      return;
+    }
+    const data = await response.json();
+    filesEl.replaceChildren();
+    if (!data.files || !data.files.length) {
+      filesEl.textContent = "Nothing yet.";
+      return;
+    }
+    for (const file of data.files.slice(0, 15)) {
+      const row = el("div", undefined, "job");
+      row.append(el("h2", file.name), el("p", `${when(file.modified)}, ${(file.size / 1000000).toFixed(1)} MB`, "note"));
+      const status = el("p", "", "note");
+      fileActions(row, file.name, status);
+      row.append(status);
+      filesEl.append(row);
+    }
+  } catch (error) {
+    filesEl.textContent = "The panel did not answer.";
+  }
+}
+
+dropEl.addEventListener("click", () => pickEl.click());
+dropEl.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    pickEl.click();
+  }
+});
+pickEl.addEventListener("change", () => {
+  slicing([...pickEl.files]);
+  pickEl.value = "";
+});
+for (const kind of ["dragenter", "dragover"]) {
+  dropEl.addEventListener(kind, (event) => {
+    event.preventDefault();
+    dropEl.classList.add("over");
+  });
+}
+for (const kind of ["dragleave", "drop"]) {
+  dropEl.addEventListener(kind, (event) => {
+    event.preventDefault();
+    dropEl.classList.remove("over");
+  });
+}
+dropEl.addEventListener("drop", (event) => slicing([...event.dataTransfer.files]));
+window.addEventListener("dragover", (event) => event.preventDefault());
+window.addEventListener("drop", (event) => event.preventDefault());
+
+loadFiles();
+</script>
+</body>
+</html>

@@ -43,8 +43,22 @@ const CAMS: &str = include_str!("../../../../app/cams_page.html");
 const SETTINGS: &str = include_str!("../../../../app/settings_page.html");
 const CSS: &str = include_str!("../../../../app/panel.css");
 const CONTROLS: &str = include_str!("../../../../app/h7020_page.html");
+const SLICE: &str = include_str!("../../../../app/slice_page.html");
 const DEVICES: &str = include_str!("../../../../app/devices_page.html");
 const TRAFFIC: &str = include_str!("../../../../app/traffic_page.html");
+const OTA: &str = include_str!("../../../../app/ota_page.html");
+const AGENT: &str = include_str!("../../../../app/agent_page.html");
+const SDR: &str = include_str!("../../../../app/sdr_page.html");
+const SOUNDBAR: &str = include_str!("../../../../app/soundbar_page.html");
+const CYNC: &str = include_str!("../../../../app/cync_page.html");
+const LABELS: &str = include_str!("../../../../app/labels_page.html");
+const RADIORECEIVER_JS: &str = include_str!("../../../../app/vendor/radioreceiver.js");
+const XTERM_JS: &str = include_str!("../../../../app/vendor/xterm.mjs");
+const XTERM_CSS: &str = include_str!("../../../../app/vendor/xterm.css");
+const XTERM_FIT: &str = include_str!("../../../../app/vendor/xterm-addon-fit.mjs");
+const XTERM_WEBGL: &str = include_str!("../../../../app/vendor/xterm-addon-webgl.mjs");
+const MONO_400: &[u8] = include_bytes!("../../../../app/vendor/jetbrains-mono-400.woff2");
+const MONO_700: &[u8] = include_bytes!("../../../../app/vendor/jetbrains-mono-700.woff2");
 const TIMELINE_JS: &str = include_str!("../../../../app/vendor/vis-timeline-graph2d.min.js");
 const TIMELINE_CSS: &str = include_str!("../../../../app/vendor/vis-timeline-graph2d.min.css");
 
@@ -79,6 +93,59 @@ pub fn traffic_page() -> &'static str {
     TRAFFIC
 }
 
+pub fn ota_page() -> &'static str {
+    OTA
+}
+
+pub fn agent_page() -> &'static str {
+    AGENT
+}
+
+pub fn sdr_page() -> &'static str {
+    SDR
+}
+
+pub fn soundbar_page() -> &'static str {
+    SOUNDBAR
+}
+
+pub fn cync_page() -> &'static str {
+    CYNC
+}
+
+pub fn labels_page() -> &'static str {
+    LABELS
+}
+
+pub fn radioreceiver_js() -> &'static str {
+    RADIORECEIVER_JS
+}
+
+pub fn xterm_js() -> &'static str {
+    XTERM_JS
+}
+
+pub fn xterm_css() -> &'static str {
+    XTERM_CSS
+}
+
+pub fn xterm_fit() -> &'static str {
+    XTERM_FIT
+}
+
+pub fn xterm_webgl() -> &'static str {
+    XTERM_WEBGL
+}
+
+/// JetBrains Mono (OFL), the `/agent` terminal font. `bold` picks weight 700.
+pub fn mono_font(bold: bool) -> &'static [u8] {
+    if bold {
+        MONO_700
+    } else {
+        MONO_400
+    }
+}
+
 pub fn timeline_js() -> &'static str {
     TIMELINE_JS
 }
@@ -88,7 +155,22 @@ pub fn timeline_css() -> &'static str {
 }
 
 pub fn cams_page(title: &str) -> String {
-    house_page(CAMS, title)
+    house_page(CAMS, title).replace("__CAM_PLACE__", "")
+}
+
+/// The Exterior page. Same viewer as the cameras page, fixed heading, exterior rows only.
+pub fn exterior_page() -> String {
+    house_page(CAMS, "Exterior").replace("__CAM_PLACE__", "exterior")
+}
+
+/// The Printer page. The same viewer, rows with place `printer` only.
+pub fn printer_page() -> String {
+    house_page(CAMS, "Printer").replace("__CAM_PLACE__", "printer")
+}
+
+/// The Slice page: drop an STL, get checked G-code for this printer.
+pub fn slice_page() -> String {
+    SLICE.to_owned()
 }
 
 pub fn settings_page(title: &str) -> String {
@@ -134,6 +216,25 @@ mod tests {
         assert!(!page.contains("Cams & <co>"));
         assert!(settings_page("x").contains(IOT_NET));
         assert!(!settings_page("x").contains("__IOT_NET__"));
+        assert!(cams_page("Yard").contains("data-place=\"\""));
+        assert!(!cams_page("Yard").contains("__CAM_PLACE__"));
+        let exterior = exterior_page();
+        assert!(exterior.contains("<h1>Exterior</h1>"));
+        assert!(exterior.contains("data-place=\"exterior\""));
+        assert!(exterior.contains("Nothing is saved"));
+        assert!(!exterior.contains("__CAM_PLACE__"));
+        let printer = printer_page();
+        assert!(printer.contains("<h1>Printer</h1>"));
+        assert!(printer.contains("data-place=\"printer\""));
+        assert!(!printer.contains("__CAM_PLACE__"));
+    }
+
+    #[test]
+    fn the_slice_page_posts_octet_stream_and_never_uses_inner_html() {
+        let page = slice_page();
+        assert!(page.contains("application/octet-stream"));
+        assert!(page.contains("/api/slice"));
+        assert!(!page.contains("innerHTML"));
     }
 
     #[test]
@@ -157,12 +258,21 @@ mod tests {
         let page = menu_page("x");
         assert!(page.contains(r#"href="/devices""#));
         assert!(page.contains(r#"href="/traffic""#));
+        assert!(page.contains(r#"href="/agent""#));
+        assert!(page.contains(r#"href="/soundbar""#));
+        assert!(page.contains(r#"href="/cync""#));
+        assert!(!soundbar_page().contains("innerHTML"));
+        assert!(!cync_page().contains("innerHTML"));
         assert!(!page.contains("<!-- devices tile -->"));
         assert!(!page.contains("<!-- traffic tile -->"));
         assert!(!devices_page().contains("innerHTML"));
+        assert!(traffic_page().contains(r#"href="/ota""#));
         assert!(!traffic_page().contains("innerHTML"));
         assert!(!traffic_page().contains("insertAdjacentHTML"));
         assert!(!traffic_page().contains("outerHTML"));
+        assert!(ota_page().contains("Firmware update"));
+        assert!(!ota_page().contains("innerHTML"));
+        assert!(!ota_page().contains("insertAdjacentHTML"));
     }
 
     #[test]

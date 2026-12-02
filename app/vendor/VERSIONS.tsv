@@ -1,3 +1,10 @@
 name	version	source	licence	sha256
 vis-timeline-graph2d.min.js	vis-timeline 7.7.3	https://visjs.github.io/vis-timeline/	Apache-2.0 OR MIT	55f5627557103696a538c5e662cab07d554fafc545882a082dfb5e2b5dea65d6
 vis-timeline-graph2d.min.css		the file has no version or licence header; it is the stylesheet shipped with vis-timeline-graph2d.min.js	Apache-2.0 OR MIT	b2fccd6ac3e0d7247982f11a45e8b68e0fa7e0f737b15c8c516792eb144087a5
+xterm.mjs	@xterm/xterm 6.0.0	https://www.npmjs.com/package/@xterm/xterm	MIT	b336ec65a086c056d4804b3d4c2347da5663d3f23c3f25be866467bd8857ad59
+xterm.css	@xterm/xterm 6.0.0	https://www.npmjs.com/package/@xterm/xterm	MIT	854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6
+xterm-addon-fit.mjs	@xterm/addon-fit 0.11.0	https://www.npmjs.com/package/@xterm/addon-fit	MIT	2d87e1bddc73be9111de8beee5370c3bb7aac9c94e18e6f245f02ca741ef1769
+xterm-addon-webgl.mjs	@xterm/addon-webgl 0.19.0	https://www.npmjs.com/package/@xterm/addon-webgl	MIT	5ac2cbbb8a861ba99176eda0ee91f10c08de32d091e3488edf699ad111131ebb
+jetbrains-mono-400.woff2	@fontsource/jetbrains-mono 5.3.0 (latin 400)	https://www.npmjs.com/package/@fontsource/jetbrains-mono	OFL-1.1	14425ba9c695763c1547f48a206b7aa60350a33ae23de09f0407877f3fcd89eb
+jetbrains-mono-700.woff2	@fontsource/jetbrains-mono 5.3.0 (latin 700)	https://www.npmjs.com/package/@fontsource/jetbrains-mono	OFL-1.1	d0d4e818808f2a0ba39b2b09d1989366f63494e295f003c7ef436697378507e8
+radioreceiver.js	jtarrio/radioreceiver d1024aec4b65 + @jtarrio/webrtlsdr 3.0.6 + @jtarrio/signals 0.10.0 + lit 3.2.1, built by tools/radio/build.mjs with tools/radio/remote-rtl.ts (the hermes-1 device)	https://github.com/jtarrio/radioreceiver	Apache-2.0 (lit: BSD-3-Clause)	3f13b526e1a8757edafbcb0dd9437e743aa53752848d9ca5ac241fa5f12f9cf8

@@ -68,6 +68,16 @@ Supports scenes/effects, HSB color, music modes on some hardware. Phone app and 
 | Reference | `references/protocols-ble/ha-govee-led-ble` tag `v7.14.0-rc.2.h7020` |
 | Notes | One central. Close the phone app before the host connects. The LAN page holds that central while it runs. H7020 has no Govee LAN API |
 
+### Cync / C by GE (Telink mesh)
+
+| Field | Typical value |
+| --- | --- |
+| Transport | A Direct Connect bulb has both: Wi-Fi (a TLS TCP client of Cync's cloud, port `23779`, no local server) and the Telink BLE mesh. The Wi-Fi side is a TCP-to-mesh bridge. This unit is Direct Connect: Wi-Fi MAC `78:6d:eb:1f:f0:2e` on the house LAN at `192.168.86.53`, 2026-12-01. A BLE-only "C by GE" bulb has no Wi-Fi and needs another Direct Connect device as its bridge |
+| This bulb | [devices/cync-bulb.md](devices/cync-bulb.md). Codec: `host/tallow-cync`. Page: `/cync` (`tallowd panel`) |
+| Company id | Telink `0x0211` |
+| Characteristics | Pair `…1914`, control `…1912`, notify `…1911` on base `00010203-0405-0607-0809-0a0b0c0d` |
+| Reference | Mesh bytes follow `google/python-dimond`. The Wi-Fi/TCP side, the full opcode list, and the BLE Wi-Fi hand-off (`SetWifiCommand`) are in `references/protocols-wifi/cync-lan/docs/` |
+
 ## Wi-Fi families
 
 ### Tuya / Smart Life (local LAN)
@@ -120,6 +130,7 @@ After extracting local keys, move devices to a no-WAN VLAN ([doc 04](04-firmware
 | TCP 5577 open | MagicHome | flux_led |
 | TCP 6668 open | Tuya | tinytuya |
 | Name `Govee_H7020*` | Govee H7020 | [devices/govee-h7020.md](devices/govee-h7020.md) |
+| Company id `0x0211`, or name `368574F913A0F17C` | Cync / Telink mesh | [devices/cync-bulb.md](devices/cync-bulb.md) |
 | UDP 4001/4003 | Govee LAN (SKU on the LAN list) | govee2mqtt |
 | AP `OpenBK*` / `kickstart-*` | Already liberated | OpenBeken / ESPHome |
 

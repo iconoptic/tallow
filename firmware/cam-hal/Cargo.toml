@@ -1,0 +1,11 @@
+[package]
+name = "tallow-cam-hal"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+esp-idf-svc = { version = "0.53", default-features = false, features = ["std", "alloc"] }
+
+[build-dependencies]
+embuild = "0.33"

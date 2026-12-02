@@ -264,6 +264,10 @@ def learn(
     rows = _load_catalog(catalog_path)
     header, notes = _load_boards(boards_path)
     row = _row_for(rows, mac, chip)
+    # A yielded board stays out of the station image. A later fleetd poll must
+    # not turn it back into a Toby cam and flash over it.
+    if row.get("external") is True:
+        return
     for other in rows:
         if other is not row and other.get("usb_path") == usb_path:
             other["usb_path"] = ""
@@ -318,6 +322,132 @@ def learn(
     boards_path.write_text("".join(lines), encoding="utf-8")
 
 
+def _write_catalog(path: Path, rows: list[dict]) -> None:
+    path.write_text(
+        "".join(json.dumps(item, separators=(",", ":")) + "\n" for item in rows),
+        encoding="utf-8",
+    )
+
+
+def is_external(catalog_path: Path, mac: str) -> bool:
+    """True when this MAC was yielded. Opens nothing."""
+    mac = mac.lower()
+    for row in _load_catalog(catalog_path):
+        if str(row.get("wifi_mac", "")).lower() == mac and row.get("external") is True:
+            return True
+    return False
+
+
+def yield_mac(catalog_path: Path, boards_path: Path, mac: str) -> None:
+    """Mark one MAC external. cam-flash refuses it, and learn leaves the row."""
+    mac = mac.lower()
+    if re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", mac) is None:
+        raise ValueError("cam-yield needs a MAC, six hex bytes.")
+    rows = _load_catalog(catalog_path)
+    row = next((item for item in rows if str(item.get("wifi_mac", "")).lower() == mac), None)
+    if row is None:
+        tail = mac.replace(":", "")[-4:]
+        row = {
+            "type": "external",
+            "name": f"yielded-{tail}",
+            "push_ok": False,
+            "flash_ok": False,
+            "wifi_mac": mac,
+            "external": True,
+        }
+        rows.append(row)
+    else:
+        row["type"] = "external"
+        row["external"] = True
+        row["flash_ok"] = False
+        row["push_ok"] = False
+    _write_catalog(catalog_path, rows)
+    _set_board_note(boards_path, str(row["name"]), mac, "yielded. cam-flash refuses it.")
+    print(f"Yielded {mac}.")
+
+
+ROLES = {"toby": "toby-cam", "printer": "printer-cam"}
+
+
+def _free_name(prefix: str, taken: set[str]) -> str:
+    number = 0
+    while f"{prefix}-{number}" in taken:
+        number += 1
+    return f"{prefix}-{number}"
+
+
+def _rename_board(boards_path: Path, old: str, new: str, note: str) -> None:
+    """Rename one boards.tsv row and replace its note. A missing row is left missing."""
+    if not boards_path.exists():
+        return
+    out: list[str] = []
+    for line in boards_path.read_text(encoding="utf-8").splitlines(keepends=True):
+        parts = line.rstrip("\n").split("\t")
+        if line.strip() and not line.startswith("#") and parts[0] == old:
+            parts += [""] * (5 - len(parts))
+            parts[0] = new
+            parts[4] = note
+            line = "\t".join(parts[:5]) + "\n"
+        out.append(line if line.endswith("\n") else line + "\n")
+    boards_path.write_text("".join(out), encoding="utf-8")
+
+
+def role_mac(catalog_path: Path, boards_path: Path, mac: str, role: str) -> None:
+    """Give a cataloged cam a role, and move it into that role's name series.
+
+    The role says where the cam is, not what it runs. A `printer` cam is
+    `printer-cam-N` and the panel puts it on the Printer page; `toby` is the
+    default and removes the role. The chip must already be a cam row, so a MAC
+    the catalog has not read is refused: run cam-flash or fleetd first.
+    """
+    mac = mac.lower()
+    if re.fullmatch(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", mac) is None:
+        raise ValueError("cam-role needs a MAC, six hex bytes.")
+    if role not in ROLES:
+        raise ValueError(f"cam-role: the role is one of {', '.join(sorted(ROLES))}.")
+    rows = _load_catalog(catalog_path)
+    row = next((item for item in rows if str(item.get("wifi_mac", "")).lower() == mac), None)
+    if row is None or row.get("type") != "esp32s3-cam":
+        raise ValueError(f"{mac} is not a cam in the catalog. Flash or poll it first.")
+    old = str(row["name"])
+    prefix = ROLES[role]
+    if not re.fullmatch(rf"{prefix}-[0-9]+", old):
+        row["name"] = _free_name(prefix, {str(item["name"]) for item in rows})
+    if role == "toby":
+        row.pop("role", None)
+    else:
+        row["role"] = role
+    _write_catalog(catalog_path, rows)
+    note = f"{role} cam" if role != "toby" else "learned by fleetd"
+    _rename_board(boards_path, old, str(row["name"]), note)
+    print(f"{mac} is {row['name']} (role {role}).")
+
+
+def _set_board_note(boards_path: Path, name: str, mac: str, note: str) -> None:
+    lines: list[str] = []
+    if boards_path.exists():
+        lines = boards_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    found = False
+    out: list[str] = []
+    for line in lines:
+        if not line.strip() or line.startswith("#"):
+            out.append(line if line.endswith("\n") else line + "\n")
+            continue
+        parts = line.rstrip("\n").split("\t")
+        if parts and parts[0] == name:
+            chip = parts[2] if len(parts) > 2 else ""
+            usb = parts[3] if len(parts) > 3 else ""
+            out.append(f"{name}\t{mac}\t{chip}\t{usb}\t{note}\n")
+            found = True
+        else:
+            out.append(line if line.endswith("\n") else line + "\n")
+    if not found:
+        if not out:
+            out.append("# name\twifi_mac\tchip\tusb_path\tnotes\n")
+        out.append(f"{name}\t{mac}\t\t\t{note}\n")
+    boards_path.write_text("".join(out), encoding="utf-8")
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 5 and argv[1] == "name":
         row = attachment_row(_board_rows(Path(argv[2])), argv[3], argv[4])
@@ -334,6 +464,22 @@ def main(argv: list[str]) -> int:
                 f"{row.get('type', '')}\t{row['name']}\t{flag}\t{str(row.get('wifi_mac', '')).lower()}"
             )
         return 0
+    if len(argv) == 4 and argv[1] == "is-external":
+        return 0 if is_external(Path(argv[2]), argv[3]) else 1
+    if len(argv) == 5 and argv[1] == "yield":
+        try:
+            yield_mac(Path(argv[2]), Path(argv[3]), argv[4])
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+        return 0
+    if len(argv) == 6 and argv[1] == "role":
+        try:
+            role_mac(Path(argv[2]), Path(argv[3]), argv[4], argv[5])
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 1
+        return 0
     if len(argv) == 5 and argv[1] == "is-cam-address":
         return 0 if argv[4] in cam_reserved_addresses(Path(argv[2]), Path(argv[3])) else 1
     if len(argv) == 5 and argv[1] == "has-reservation":
@@ -349,6 +495,13 @@ def main(argv: list[str]) -> int:
             print("no free cam address in 10.87.0.21-49", file=sys.stderr)
             return 1
         print(address)
+        return 0
+    if len(argv) == 3 and argv[1] == "mesh-id":
+        mac = argv[2].lower()
+        if re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", mac) is None:
+            print("MAC must look like aa:bb:cc:dd:ee:ff", file=sys.stderr)
+            return 1
+        print(mesh_id(mac))
         return 0
     if len(argv) >= 2 and argv[1] == "parse":
         try:
@@ -371,9 +524,10 @@ def main(argv: list[str]) -> int:
         )
         return 0
     print(
-        "usage: fleet_catalog.py parse"
+        "usage: fleet_catalog.py parse | mesh-id MAC"
         " | name BOARDS PATH SERIAL | lookup CATALOG PATH SERIAL"
         " | learn CATALOG BOARDS PATH MAC CHIP MFR MODEL VID"
+        " | yield CATALOG BOARDS MAC | is-external CATALOG MAC"
         " | cam-address RESERVATIONS MAC | has-reservation RESERVATIONS MAC ADDRESS"
         " | is-cam-address CATALOG RESERVATIONS ADDRESS",
         file=sys.stderr,

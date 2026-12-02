@@ -1,5 +1,5 @@
-//! The BlueZ link to one H7020, through `bluer`. The only code in tallowd that touches
-//! `bluer`. It implements `tallow_govee::ble::Transport` and holds no behaviour: the
+//! The BlueZ link to one H7020, through `bluer`. The Cync bulb's link is `cync.rs`.
+//! This one implements `tallow_govee::ble::Transport` and holds no behaviour: the
 //! session above it decides when to scan, connect, write, and redial.
 //!
 //! It needs the adapter and the light, so nothing here runs in the tests. It is

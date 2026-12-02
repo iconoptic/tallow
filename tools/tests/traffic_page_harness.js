@@ -62,8 +62,8 @@ function element(tag) {
 }
 
 const ids = {};
-for (const id of ["error", "summary", "map", "band", "lanes", "empty", "win-live", "win-hour", "win-day", "passes", "clear"]) {
-  ids[id] = element(id === "map" ? "svg" : "div");
+for (const id of ["error", "summary", "map", "band", "lanes", "versions", "firmware-state", "empty", "win-live", "win-hour", "win-day", "passes", "clear"]) {
+  ids[id] = element(id === "map" ? "svg" : id === "versions" ? "ul" : "div");
 }
 ids.empty.hidden = true;
 
@@ -198,6 +198,13 @@ new Function("document", "fetch", "setInterval", "confirm", "vis", script)(
     assert.ok(map.includes(HOSTILE), map);
     assert.equal(innerHtmlWrites, 0);
     assert.ok(!created.includes("img"), created.join(","));
+  });
+  check("a node that has not reported a version is plain text", () => {
+    const list = textOf(ids.versions);
+    assert.ok(list.includes("Kitchen — version not reported"), list);
+    assert.ok(list.includes("Hall — version not reported"), list);
+    assert.equal(ids["firmware-state"].textContent, "");
+    assert.ok(textOf(ids.map).includes("version not reported"), textOf(ids.map));
   });
   check("a pass-by is folded into one band", () => {
     assert.ok(ids.band.textContent.includes("1 passed by"), ids.band.textContent);

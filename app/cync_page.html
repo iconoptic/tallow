@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cync</title>
+<link rel="stylesheet" href="/panel.css">
+<style>
+  .row { display: flex; align-items: center; gap: 0.8rem; margin-top: 1rem; }
+  .row input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .row input[type="color"] { width: 4rem; height: 2.6rem; padding: 0; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--chip); }
+  .row output { min-width: 2.6rem; text-align: right; font-variant-numeric: tabular-nums; }
+  .row select { flex: 1; }
+  dl.link { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1rem; margin: 0.8rem 0 0; }
+  dl.link dt { color: var(--note); }
+  dl.link dd { margin: 0; }
+  details pre { margin: 0.6rem 0 0; padding: 0.7rem; border-radius: var(--radius); background: var(--chip); color: var(--note); font-size: 0.8rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="/">&larr; tallow</a>
+  <h1>Cync</h1>
+  <p class="note">The GE bulb 78:6d:eb:1f:f0:3e. It is a Wi-Fi and Bluetooth bulb. On the isolated network it dials a stand-in for Cync's cloud that runs in this panel, and every command goes down that connection. Until it has joined, the page falls back to Bluetooth on the access-point stick, which needs the bulb on that stick's allow list. This page is the only control path from the house LAN.</p>
+  <p id="error" class="err"></p>
+  <p id="status" class="note">Connecting.</p>
+
+  <section>
+    <h2>Link</h2>
+    <dl class="link">
+      <dt>Wi-Fi</dt><dd id="wifi">—</dd>
+      <dt>Mesh node</dt><dd id="node">—</dd>
+      <dt>Frames</dt><dd id="frames">—</dd>
+    </dl>
+    <details>
+      <summary class="note">Recent frames</summary>
+      <pre id="recent">Nothing yet.</pre>
+    </details>
+  </section>
+
+  <section>
+    <h2>Power</h2>
+    <div class="bar">
+      <button type="button" id="on" class="quiet">On</button>
+      <button type="button" id="off" class="quiet">Off</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Brightness</h2>
+    <div class="row">
+      <input type="range" id="brightness-slider" min="0" max="100" value="50" aria-label="Brightness">
+      <output id="brightness">—</output>
+    </div>
+  </section>
+
+  <section>
+    <h2>White</h2>
+    <div class="row">
+      <span class="note">Warm</span>
+      <input type="range" id="temperature-slider" min="0" max="100" value="50" aria-label="White temperature">
+      <span class="note">Cool</span>
+      <output id="temperature">—</output>
+    </div>
+  </section>
+
+  <section>
+    <h2>Colour</h2>
+    <div class="row">
+      <input type="color" id="colour" value="#ff8800" aria-label="Colour">
+      <button type="button" id="colour-set">Set colour</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Effects</h2>
+    <div class="row">
+      <select id="effect" aria-label="Effect"></select>
+      <button type="button" id="effect-set">Run</button>
+    </div>
+    <p class="note">The names are the app's own run modes: light shows, music shows, reveal, and multicolour. Which ones this bulb takes is not known until each is tried.</p>
+  </section>
+</main>
+<script>
+const errorEl = document.getElementById("error");
+const statusEl = document.getElementById("status");
+const brightnessEl = document.getElementById("brightness");
+const temperatureEl = document.getElementById("temperature");
+const brightnessSlider = document.getElementById("brightness-slider");
+const temperatureSlider = document.getElementById("temperature-slider");
+const colourEl = document.getElementById("colour");
+const effectEl = document.getElementById("effect");
+const onEl = document.getElementById("on");
+const offEl = document.getElementById("off");
+const wifiEl = document.getElementById("wifi");
+const nodeEl = document.getElementById("node");
+const framesEl = document.getElementById("frames");
+const recentEl = document.getElementById("recent");
+
+let busy = false;
+let loading = false;
+let effectsFilled = false;
+
+function hex2(value) {
+  return Math.max(0, Math.min(255, value | 0)).toString(16).padStart(2, "0");
+}
+
+function showLan(lan) {
+  if (!lan) return;
+  if (lan.listen_error) {
+    wifiEl.textContent = "The stand-in cloud cannot listen: " + lan.listen_error;
+  } else if (lan.connected) {
+    wifiEl.textContent = "Connected from " + (lan.peer || "the front") + (lan.ready ? "." : ", listing its nodes.");
+  } else {
+    wifiEl.textContent = "Not connected. The bulb has not joined the isolated network yet.";
+  }
+  nodeEl.textContent = typeof lan.bridge === "number" ? "#" + lan.bridge + ", " + (lan.lights || []).length + " in its list" : "—";
+  framesEl.textContent = lan.frames + " in total, " + lan.connects + " connection" + (lan.connects === 1 ? "" : "s") + ".";
+  recentEl.textContent = (lan.recent && lan.recent.length) ? lan.recent.join("\n") : "Nothing yet.";
+  if (!effectsFilled && Array.isArray(lan.effects)) {
+    for (const name of lan.effects) {
+      const option = document.createElement("option");
+      option.value = name;
+      option.textContent = name.replace(/_/g, " ");
+      effectEl.appendChild(option);
+    }
+    effectsFilled = true;
+  }
+}
+
+function show(data) {
+  errorEl.textContent = "";
+  if (data.transport === "lan") {
+    statusEl.textContent = "Over Wi-Fi, through the stand-in cloud.";
+  } else {
+    const mesh = data.mesh === "file" ? "Saved mesh name." : "Factory mesh name.";
+    statusEl.textContent = "Over Bluetooth on " + (data.adapter || "the seed") + ". " + mesh;
+  }
+  showLan(data.lan);
+  const hasBrightness = typeof data.brightness === "number";
+  const hasTemperature = typeof data.temperature === "number";
+  brightnessEl.textContent = hasBrightness ? String(data.brightness) : "—";
+  temperatureEl.textContent = hasTemperature ? String(data.temperature) : "—";
+  if (hasBrightness) brightnessSlider.value = String(data.brightness);
+  if (hasTemperature) temperatureSlider.value = String(data.temperature);
+  if (Array.isArray(data.rgb) && data.rgb.length === 3) {
+    colourEl.value = "#" + hex2(data.rgb[0]) + hex2(data.rgb[1]) + hex2(data.rgb[2]);
+  }
+  onEl.setAttribute("aria-pressed", data.power === true ? "true" : "false");
+  offEl.setAttribute("aria-pressed", data.power === false ? "true" : "false");
+}
+
+async function readLan() {
+  try {
+    const response = await fetch("/api/cync/lan", { cache: "no-store" });
+    if (response.status === 401) {
+      location.href = "/login";
+      return;
+    }
+    if (response.ok) showLan(await response.json());
+  } catch (error) {
+    wifiEl.textContent = error.message;
+  }
+}
+
+async function load() {
+  if (busy || loading) return;
+  loading = true;
+  try {
+    const response = await fetch("/api/cync", { cache: "no-store" });
+    if (response.status === 401) {
+      location.href = "/login";
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      errorEl.textContent = data.detail || "The panel answered " + response.status + ".";
+      statusEl.textContent = "Not connected.";
+      await readLan();
+      return;
+    }
+    show(data);
+  } catch (error) {
+    errorEl.textContent = error.message;
+    statusEl.textContent = "Not connected.";
+  } finally {
+    loading = false;
+  }
+}
+
+async function send(body) {
+  busy = true;
+  errorEl.textContent = "";
+  try {
+    const response = await fetch("/api/cync", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (response.status === 401) {
+      location.href = "/login";
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || "The panel answered " + response.status + ".");
+    show(data);
+  } catch (error) {
+    errorEl.textContent = error.message;
+  } finally {
+    busy = false;
+  }
+}
+
+onEl.addEventListener("click", () => send({ power: true }));
+offEl.addEventListener("click", () => send({ power: false }));
+brightnessSlider.addEventListener("input", () => { brightnessEl.textContent = brightnessSlider.value; });
+brightnessSlider.addEventListener("change", () => send({ brightness: Number(brightnessSlider.value) }));
+temperatureSlider.addEventListener("input", () => { temperatureEl.textContent = temperatureSlider.value; });
+temperatureSlider.addEventListener("change", () => send({ temperature: Number(temperatureSlider.value) }));
+document.getElementById("colour-set").addEventListener("click", () => send({ rgb: colourEl.value }));
+document.getElementById("effect-set").addEventListener("click", () => {
+  if (effectEl.value) send({ effect: effectEl.value });
+});
+
+load();
+readLan();
+setInterval(load, 10000);
+setInterval(readLan, 4000);
+</script>
+</body>
+</html>

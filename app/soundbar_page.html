@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soundbar</title>
+<link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+<main>
+  <a class="back" href="/">&larr; tallow</a>
+  <h1>Soundbar</h1>
+  <p class="note">The Flexus Core 100, over the host's Bluetooth. Volume, mute, and input follow the remote. Dialog is the four-step control the remote walked through. Power stays on the remote. The link drops after a quiet minute and a half.</p>
+  <p id="error" class="err"></p>
+  <p id="status" class="note">Connecting.</p>
+
+  <section>
+    <h2>Volume</h2>
+    <div class="bar">
+      <button type="button" id="down" class="quiet">Quieter</button>
+      <strong id="volume">—</strong>
+      <button type="button" id="up" class="quiet">Louder</button>
+      <button type="button" id="mute" class="quiet">Mute</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Input</h2>
+    <div class="bar" id="inputs"></div>
+  </section>
+
+  <section>
+    <h2>Dialog</h2>
+    <div class="bar" id="dialog"></div>
+  </section>
+
+  <section>
+    <h2>Playback</h2>
+    <p id="play-state" class="note">—</p>
+    <div class="bar">
+      <button type="button" id="prev" class="quiet">Previous</button>
+      <button type="button" id="play" class="quiet">Play / pause</button>
+      <button type="button" id="next" class="quiet">Next</button>
+    </div>
+  </section>
+</main>
+<script>
+const errorEl = document.getElementById("error");
+const statusEl = document.getElementById("status");
+const volumeEl = document.getElementById("volume");
+const muteEl = document.getElementById("mute");
+const inputsEl = document.getElementById("inputs");
+const dialogEl = document.getElementById("dialog");
+const playStateEl = document.getElementById("play-state");
+
+const INPUTS = [
+  [1, "TV"],
+  [2, "Bluetooth"],
+  [3, "Optical"],
+  [5, "USB"],
+];
+const DIALOG = ["Off", "Low", "Medium", "High"];
+
+let busy = false;
+let seen = false;
+
+function button(label) {
+  const node = document.createElement("button");
+  node.type = "button";
+  node.className = "quiet";
+  node.textContent = label;
+  return node;
+}
+
+function paintChoice(box, labels, current, send) {
+  box.replaceChildren();
+  labels.forEach((label, index) => {
+    const id = Array.isArray(label) ? label[0] : index;
+    const name = Array.isArray(label) ? label[1] : label;
+    const node = button(name);
+    const on = current === id;
+    node.setAttribute("aria-pressed", on ? "true" : "false");
+    node.addEventListener("click", () => send(id));
+    box.append(node);
+  });
+}
+
+function show(data) {
+  seen = true;
+  errorEl.textContent = "";
+  statusEl.textContent = "Connected.";
+  volumeEl.textContent = data.volume === undefined ? "—" : String(data.volume);
+  muteEl.textContent = data.mute ? "Unmute" : "Mute";
+  muteEl.setAttribute("aria-pressed", data.mute ? "true" : "false");
+  paintChoice(inputsEl, INPUTS, data.input, (id) => send({ input: id }));
+  paintChoice(dialogEl, DIALOG, data.dialog, (level) => send({ dialog: level }));
+  playStateEl.textContent = data.play === 1 ? "Playing." : data.play === 0 ? "Paused." : "—";
+}
+
+let loading = false;
+async function load() {
+  if (busy || loading) return;
+  loading = true;
+  try {
+    const response = await fetch("/api/soundbar", { cache: "no-store" });
+    if (response.status === 401) {
+      location.href = "/login";
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      errorEl.textContent = data.detail || `The panel answered ${response.status}.`;
+      statusEl.textContent = seen ? "Reconnecting." : "Not connected.";
+      return;
+    }
+    show(data);
+  } catch (error) {
+    errorEl.textContent = error.message;
+    statusEl.textContent = seen ? "Reconnecting." : "Not connected.";
+  } finally {
+    loading = false;
+  }
+}
+
+async function send(body) {
+  busy = true;
+  errorEl.textContent = "";
+  try {
+    const response = await fetch("/api/soundbar", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (response.status === 401) {
+      location.href = "/login";
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || `The panel answered ${response.status}.`);
+    show(data);
+  } catch (error) {
+    errorEl.textContent = error.message;
+  } finally {
+    busy = false;
+  }
+}
+
+document.getElementById("down").addEventListener("click", () => send({ volume: "down" }));
+document.getElementById("up").addEventListener("click", () => send({ volume: "up" }));
+muteEl.addEventListener("click", () => send({ mute: muteEl.getAttribute("aria-pressed") !== "true" }));
+document.getElementById("prev").addEventListener("click", () => send({ transport: "prev" }));
+document.getElementById("play").addEventListener("click", () => send({ transport: "play" }));
+document.getElementById("next").addEventListener("click", () => send({ transport: "next" }));
+
+load();
+setInterval(load, 2000);
+</script>
+</body>
+</html>

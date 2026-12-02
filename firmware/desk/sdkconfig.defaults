@@ -1,0 +1,19 @@
+# Seeed XIAO ESP32-S3: 8 MB flash, DIO at 80 MHz. No PSRAM. No Bluetooth.
+# Rollback stays off until B9.
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="/desk/partitions.csv"
+CONFIG_BT_ENABLED=n
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# A 2 ms delay is a real delay.
+CONFIG_FREERTOS_HZ=1000
+
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# Wi-Fi, the frame buffer, and the JSON parser will share the main task. The IDF
+# default (3584) is too small for them. A starting value, not a measurement: B7
+# reports the high-water mark and this is lowered or raised to fit.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

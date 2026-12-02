@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firmware update</title>
+<link rel="stylesheet" href="/panel.css">
+<style>
+  .cards { list-style: none; margin: 0.8rem 0 0; padding: 0; display: grid; gap: 0.7rem; }
+  .card { min-width: 0; padding: 0.9rem 1rem; border-radius: var(--radius); background: var(--chip); overflow-wrap: anywhere; }
+  .card h2 { margin: 0; font-size: 1.05rem; }
+  .card dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.8rem; margin: 0.6rem 0 0; font-size: 0.92rem; }
+  .card dt { color: var(--note); }
+  .card dd { margin: 0; }
+  #log { white-space: pre-wrap; margin: 0.8rem 0 0; }
+</style>
+</head>
+<body>
+<main class="wide">
+  <a class="back" href="/traffic">&larr; traffic</a>
+  <h1>Firmware update</h1>
+  <p class="note">One node at a time. Update sends the signed image to the node you pick, and only when that node reported an older version. The map pauses while that port is in use. Click a node on the traffic map to update it from there.</p>
+  <p id="error" class="err" role="status"></p>
+  <p id="image" class="note"></p>
+  <ul id="nodes" class="cards"></ul>
+  <p id="state" class="note"></p>
+  <p id="log"></p>
+</main>
+<script>
+const REFRESH_MS = 2000;
+const errorEl = document.getElementById("error");
+const imageEl = document.getElementById("image");
+const nodesEl = document.getElementById("nodes");
+const stateEl = document.getElementById("state");
+const logEl = document.getElementById("log");
+
+function make(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function versionText(node) {
+  if (typeof node.running !== "number" || typeof node.floor !== "number") return "version not reported";
+  const name = node.product === 1 ? "node" : node.product === 2 ? "camera" : "product " + node.product;
+  return name + ", version " + node.running + ", floor " + node.floor;
+}
+
+function outcome(body) {
+  const run = body.run || {};
+  if (run.state === "running" && run.target) return "Reflashing " + run.target + ".";
+  if (run.state === "done" && run.target) return "Finished " + run.target + ".";
+  if (run.state === "failed" && run.target) return "Stopped on " + run.target + ".";
+  const lines = run.lines || [];
+  return lines.length ? lines[lines.length - 1] : "";
+}
+
+function show(body) {
+  const image = body.image || {};
+  if (image.ready) {
+    const name = image.product === 1 ? "node" : image.product === 2 ? "camera" : "product " + image.product;
+    imageEl.textContent = "Signed " + name + " image, version " + image.version + ".";
+  } else {
+    imageEl.textContent = image.detail || "No signed image.";
+  }
+  const running = body.run && body.run.state === "running";
+  nodesEl.replaceChildren();
+  (body.nodes || []).forEach((node) => {
+    const card = make("li", "card");
+    card.append(make("h2", "", node.id || ""));
+    const list = make("dl");
+    list.append(make("dt", "", "Firmware"), make("dd", "", versionText(node)));
+    if (node.mark) list.append(make("dt", "", "State"), make("dd", "", node.mark));
+    card.append(list);
+    const button = make("button", "", "Update this node");
+    button.type = "button";
+    button.disabled = !image.ready || running;
+    button.addEventListener("click", () => postUpdate(node.id));
+    card.append(button);
+    nodesEl.append(card);
+  });
+  stateEl.textContent = outcome(body);
+  logEl.textContent = ((body.run && body.run.lines) || []).join("\n");
+}
+
+function load() {
+  fetch("/api/ota").then((response) => {
+    if (!response.ok) throw new Error("status");
+    return response.json();
+  }).then(show).catch(() => {
+    errorEl.textContent = "The firmware list could not be read.";
+  });
+}
+
+function postUpdate(id) {
+  stateEl.textContent = "Updating " + id + "…";
+  fetch("/api/ota", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target: id }),
+  }).then((response) => response.json().then((body) => ({ ok: response.ok, body }))).then((result) => {
+    if (!result.ok) {
+      errorEl.textContent = (result.body && result.body.detail) || "The update did not start.";
+      stateEl.textContent = "Did not update " + id + ".";
+      load();
+      return;
+    }
+    errorEl.textContent = "";
+    show(result.body);
+  }).catch(() => {
+    errorEl.textContent = "The update did not start.";
+    stateEl.textContent = "Did not update " + id + ".";
+  });
+}
+
+load();
+setInterval(load, REFRESH_MS);
+</script>
+</body>
+</html>
